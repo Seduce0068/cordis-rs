@@ -162,7 +162,8 @@ pub mod plugin_ports {
     };
     pub use crate::ports::sandbox_policy::{
         EscalationDenial, PROJECTION_KEY as SANDBOX_PROJECTION_KEY, ResolvedPolicy,
-        SANDBOX_INVALID_ROOT, SandboxPolicyConfig, SandboxPolicyService, escalate, is_valid_path,
+        SANDBOX_INVALID_ROOT, SandboxPolicyConfig, SandboxPolicyService, SandboxRoots,
+        SandboxWriteDenial, WORKSPACE_WRITE_PATH_MARKER, check_write_path, escalate, is_valid_path,
         is_write_tool, mount as mount_sandbox_policy, render_policy_context, sandbox_mode_fold,
         sandbox_policy_middleware,
     };
