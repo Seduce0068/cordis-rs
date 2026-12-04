@@ -65,8 +65,9 @@ pub struct AgentLoop {
     tools: ToolRegistry,
     /// Tool calls pass through this pipeline so cancellation checks always
     /// apply. A host can inject approval/retry/timeout middleware via
-    /// `with_pipeline`; the default pipeline has no approval answerer and is
-    /// therefore fail-open for approval unless the host installs one.
+    /// `with_pipeline`; the default pipeline is fail-closed and denies tool
+    /// execution unless the host installs approval or explicitly calls
+    /// `ToolPipeline::allow_unapproved()`.
     pipeline: Option<crate::services::tools::ToolPipeline>,
     /// Caller identity attached to tool executions (audit / scope separation).
     caller: String,

@@ -299,15 +299,27 @@ pub type ToolPostExecute = Arc<
         + Sync,
 >;
 
-#[derive(Default)]
 struct PipelineState {
     middleware: Vec<ToolMiddleware>,
     post: Vec<ToolPostExecute>,
     approval: Option<crate::services::approval::ApprovalService>,
-    /// Opt-in fail-closed gate: deny execution when no ApprovalService is
-    /// installed (default false preserves existing fail-open behavior).
+    /// Fail-closed gate: deny execution when no ApprovalService is installed.
+    /// Defaults to `true`; hosts that intentionally run without approval must
+    /// opt out with `ToolPipeline::allow_unapproved()`.
     approval_required: bool,
     retry: Option<crate::services::retry::RetryPolicy>,
+}
+
+impl Default for PipelineState {
+    fn default() -> Self {
+        Self {
+            middleware: Vec::new(),
+            post: Vec::new(),
+            approval: None,
+            approval_required: true,
+            retry: None,
+        }
+    }
 }
 
 /// Marker shared with hosts for matching approval-denial errors without
@@ -327,14 +339,26 @@ impl ToolPipeline {
         self.state.write().expect("tool pipeline poisoned").approval = Some(approval);
     }
 
-    /// Opt into fail-closed behavior: when no `ApprovalService` is installed,
-    /// tool execution is denied instead of running unapproved. The default is
-    /// fail-open for backwards compatibility with existing hosts and tests.
+    /// Re-enable fail-closed behavior after `allow_unapproved()`. The default
+    /// is already fail-closed, so this is only needed to undo an explicit
+    /// opt-out.
     pub fn require_approval(&self) -> &Self {
         self.state
             .write()
             .expect("tool pipeline poisoned")
             .approval_required = true;
+        self
+    }
+
+    /// Opt out of the fail-closed approval gate: tool execution is allowed
+    /// when no `ApprovalService` is installed. This is an explicit,
+    /// security-relevant decision for hosts and tests that intentionally run
+    /// without approval; production hosts should install approval instead.
+    pub fn allow_unapproved(&self) -> &Self {
+        self.state
+            .write()
+            .expect("tool pipeline poisoned")
+            .approval_required = false;
         self
     }
 
