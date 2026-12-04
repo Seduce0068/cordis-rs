@@ -17,10 +17,10 @@ pub const DEFAULT_MAX_BYTES: usize = 8 * 1024 * 1024;
 
 /// Top-level keys in an event's `data` that may leave the process via the
 /// DeepSeek session-log field. Everything else is replaced with `[redacted]`
-/// (swarm review R4-OB03). Nested objects are not traversed: their value as a
-/// whole is redacted unless the key is allowlisted.
-pub const ALLOWED_DATA_KEYS: [&str; 7] = [
-    "text",
+/// (swarm review R4-OB03). Conversation text is deliberately excluded so the
+/// session-log egress cannot carry message bodies. Nested objects are not
+/// traversed: their value as a whole is redacted unless the key is allowlisted.
+pub const ALLOWED_DATA_KEYS: [&str; 6] = [
     "role",
     "status",
     "tool",
@@ -61,9 +61,12 @@ pub struct SessionLogConfig {
 }
 
 impl Default for SessionLogConfig {
+    /// Session-log egress is off by default: hosts must opt in explicitly.
+    /// Enabling it uploads session metadata (never conversation `text`) to
+    /// DeepSeek, so it must be a deliberate privacy decision.
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             max_bytes: DEFAULT_MAX_BYTES,
         }
     }

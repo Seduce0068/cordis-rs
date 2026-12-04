@@ -1739,6 +1739,7 @@ async fn timeout_policy_converts_only_own_timer_to_structured_result() {
 
     let ctx = Context::root("timeout-policy-port");
     let (registry, pipeline) = provide_tools(&ctx).await.unwrap();
+    pipeline.allow_unapproved();
     mount_timeout_policy(
         &ctx,
         TimeoutPolicyPluginConfig {
@@ -2482,16 +2483,31 @@ async fn session_log_deepseek_builds_incremental_field_and_watermark() {
     }
 
     let request = serde_json::json!({ "sessionId": "log-1" });
-    let prepared = prepare_field(&sessions, &request, &SessionLogConfig::default())
+
+    // Egress is opt-in, and the allowlist never carries conversation text.
+    assert!(!SessionLogConfig::default().enabled);
+    assert!(
+        prepare_field(&sessions, &request, &SessionLogConfig::default())
+            .unwrap()
+            .is_none(),
+        "default config must not upload the session log"
+    );
+    let config = SessionLogConfig {
+        enabled: true,
+        ..SessionLogConfig::default()
+    };
+    let prepared = prepare_field(&sessions, &request, &config)
         .unwrap()
         .unwrap();
     assert_eq!(prepared.value["events"].as_array().unwrap().len(), 5);
     assert_eq!(prepared.value["afterSeq"], 0);
     assert_eq!(prepared.value["throughSeq"], 5);
+    assert_eq!(prepared.value["events"][0]["data"]["text"], "[redacted]");
+    assert!(!cordis_rs::plugin_ports::ALLOWED_DATA_KEYS.contains(&"text"));
 
     // Accept appends a watermark; next prepare starts after it.
     prepared.accept.as_ref().unwrap()().unwrap();
-    let next = prepare_field(&sessions, &request, &SessionLogConfig::default()).unwrap();
+    let next = prepare_field(&sessions, &request, &config).unwrap();
     assert!(next.is_none(), "no new events after watermark");
 
     let watermark_events = session
@@ -2508,7 +2524,7 @@ async fn session_log_deepseek_builds_incremental_field_and_watermark() {
     assert_eq!(accepted_seq(&watermark_events), 5);
 
     // Tight budget keeps only a whole-event prefix (no byte slicing).
-    let (events, through) = fitting_prefix(&sessions, "log-1", 0, 120).unwrap();
+    let (events, through) = fitting_prefix(&sessions, "log-1", 0, 250).unwrap();
     assert!(!events.is_empty() && events.len() < 5);
     assert!((1..=5).contains(&through));
 
@@ -2531,6 +2547,7 @@ async fn native_tool_executor_describes_and_executes_in_model_order() {
 
     let ctx = Context::root("native-executor");
     let (registry, pipeline) = provide_tools(&ctx).await.unwrap();
+    pipeline.allow_unapproved();
     let _d1 = registry.register(ToolDefinition::new(
         "alpha",
         "first",
@@ -3433,7 +3450,7 @@ fn session_log_masks_sensitive_data_before_egress() {
         "nested": { "password": "hidden" }
     });
     let masked = mask_event_data(&data);
-    assert_eq!(masked["text"], "hello");
+    assert_eq!(masked["text"], "[redacted]");
     assert_eq!(masked["role"], "user");
     assert_eq!(masked["api_key"], "[redacted]");
     assert_eq!(masked["nested"], "[redacted]");

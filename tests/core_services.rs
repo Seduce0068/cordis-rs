@@ -105,6 +105,7 @@ async fn tool_registry_registers_invokes_and_disposes() {
 async fn pipeline_middleware_and_post_execute_are_reversible() {
     let ctx = Context::root("tools-pipeline");
     let (registry, pipeline) = provide_tools(&ctx).await.unwrap();
+    pipeline.allow_unapproved();
     let _tool = registry.register(echo_tool());
 
     let calls = Arc::new(AtomicUsize::new(0));
@@ -257,7 +258,8 @@ async fn llm_registry_streams_and_agent_loop_uses_tools() {
     };
 
     let ctx = Context::root("agent-loop");
-    let (registry, _pipeline) = provide_tools(&ctx).await.unwrap();
+    let (registry, pipeline) = provide_tools(&ctx).await.unwrap();
+    pipeline.allow_unapproved();
     let llm = provide_llm(&ctx).await.unwrap();
 
     let _tool = registry.register(ToolDefinition::new(
@@ -333,6 +335,7 @@ async fn llm_registry_streams_and_agent_loop_uses_tools() {
     });
     let loop_ = AgentLoop::new(llm.clone(), registry.clone())
         .with_max_steps(4)
+        .with_pipeline(pipeline)
         .with_call_parser(parser);
     let run = loop_.run("start").await.unwrap();
     assert_eq!(run.steps.len(), 2);
@@ -1973,6 +1976,7 @@ async fn tool_pipeline_retries_retryable_errors() {
 
     let ctx = Context::root("tool-retry");
     let (registry, pipeline) = provide_tools(&ctx).await.unwrap();
+    pipeline.allow_unapproved();
     let calls = StdArc::new(AtomicUsize::new(0));
     let counter = calls.clone();
     let _tool = registry.register(ToolDefinition::new(
@@ -3111,6 +3115,7 @@ async fn agent_loop_with_pipeline_applies_tool_middleware() {
 
     let ctx = Context::root("agent-loop-pipeline");
     let (registry, pipeline) = provide_tools(&ctx).await.unwrap();
+    pipeline.allow_unapproved();
     let llm = provide_llm(&ctx).await.unwrap();
 
     let _guard = pipeline.use_middleware(StdArc::new(
@@ -3183,6 +3188,7 @@ async fn agent_loop_propagates_caller_and_session_to_tool_exec() {
 
     let ctx = Context::root("agent-loop-caller");
     let (registry, pipeline) = provide_tools(&ctx).await.unwrap();
+    pipeline.allow_unapproved();
     let llm = provide_llm(&ctx).await.unwrap();
 
     type ExecLog = StdArc<StdMutex<Vec<(Option<String>, Option<String>)>>>;
@@ -3575,7 +3581,7 @@ fn goal_fold_strictly_decodes_and_validates_replay() {
 }
 
 #[tokio::test]
-async fn tool_pipeline_require_approval_is_opt_in_fail_closed() {
+async fn tool_pipeline_is_fail_closed_by_default_with_explicit_opt_out() {
     use cordis_rs::core_services::{ToolDefinition, ToolError, provide_tools};
     use std::sync::Arc;
 
@@ -3594,7 +3600,17 @@ async fn tool_pipeline_require_approval_is_opt_in_fail_closed() {
     ));
     let context = cordis_rs::core_services::ToolExecContext::agent("a");
 
-    // Default remains fail-open (backwards compatible).
+    // Default is fail-closed: no ApprovalService means no execution.
+    let error = pipeline
+        .run(&registry, "guarded", serde_json::json!({}), context.clone())
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ToolError::Execution(_)));
+    assert!(error.to_string().contains("blocked"));
+    assert!(error.to_string().contains("approval unavailable"));
+
+    // Explicit opt-out restores the old fail-open behavior.
+    pipeline.allow_unapproved();
     assert!(
         pipeline
             .run(&registry, "guarded", serde_json::json!({}), context.clone())
@@ -3602,15 +3618,14 @@ async fn tool_pipeline_require_approval_is_opt_in_fail_closed() {
             .is_ok()
     );
 
-    // Opt-in gate denies when no ApprovalService is installed.
+    // The gate can be re-enabled after opting out.
     pipeline.require_approval();
-    let error = pipeline
-        .run(&registry, "guarded", serde_json::json!({}), context)
-        .await
-        .unwrap_err();
-    assert!(matches!(error, ToolError::Execution(_)));
-    assert!(error.to_string().contains("blocked"));
-    assert!(error.to_string().contains("approval unavailable"));
+    assert!(
+        pipeline
+            .run(&registry, "guarded", serde_json::json!({}), context)
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -3622,6 +3637,7 @@ async fn hook_deny_middleware_blocks_tool_execution() {
     use std::sync::Arc;
 
     let (registry, pipeline) = provide_tools(&Context::root("hook-deny")).await.unwrap();
+    pipeline.allow_unapproved();
     registry.register(ToolDefinition::new(
         "guarded",
         "guarded tool",
@@ -3715,6 +3731,7 @@ async fn sandbox_policy_middleware_blocks_writes_in_read_only() {
     let ctx = Context::root("sandbox-gate");
     provide_sessions(&ctx).await.unwrap();
     let (registry, pipeline) = provide_tools(&ctx).await.unwrap();
+    pipeline.allow_unapproved();
     for name in ["bash", "read"] {
         let handler_output = ok_output();
         registry.register(ToolDefinition::new(
@@ -3728,7 +3745,7 @@ async fn sandbox_policy_middleware_blocks_writes_in_read_only() {
     }
     let exec = cordis_rs::core_services::ToolExecContext::agent("a");
 
-    // No gate: both tools run (backwards compatible).
+    // No gate installed: both tools run (approval explicitly opted out above).
     assert!(
         pipeline
             .run(&registry, "bash", serde_json::json!({}), exec.clone())
@@ -3767,6 +3784,7 @@ async fn sandbox_policy_middleware_blocks_writes_in_read_only() {
     let (_, pipeline2) = provide_tools(&Context::root("sandbox-allow"))
         .await
         .unwrap();
+    pipeline2.allow_unapproved();
     let _gate2 = pipeline2.use_middleware(sandbox_policy_middleware(writable));
     assert!(
         pipeline2
@@ -3897,6 +3915,7 @@ async fn install_default_controls_enables_fail_closed_and_sandbox_gate() {
     let ctx = Context::root("default-controls");
     provide_sessions(&ctx).await.unwrap();
     let (registry, pipeline) = provide_tools(&ctx).await.unwrap();
+    pipeline.allow_unapproved();
     registry.register(ToolDefinition::new(
         "guarded",
         "guarded tool",
@@ -4400,6 +4419,7 @@ async fn cancellation_during_tool_body_reclassifies_success() {
 
     let ctx = Context::root("cancel-during");
     let (registry, pipeline) = cordis_rs::core_services::provide_tools(&ctx).await.unwrap();
+    pipeline.allow_unapproved();
     let flag = Arc::new(AtomicBool::new(false));
     let flag_for_tool = flag.clone();
     registry.register(ToolDefinition::new(
@@ -6950,7 +6970,9 @@ async fn native_executor_zero_max_parallel_is_clamped() {
 
     let registry = ToolRegistry::default();
     let _ = registry.register(echo_tool());
-    let executor = NativeToolExecutor::new(registry, ToolPipeline::default()).with_max_parallel(0);
+    let pipeline = ToolPipeline::default();
+    pipeline.allow_unapproved();
+    let executor = NativeToolExecutor::new(registry, pipeline).with_max_parallel(0);
     let outcomes = executor
         .execute(
             vec![ToolCallSpec {

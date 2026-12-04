@@ -65,7 +65,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     ));
     let path_str = path.to_string_lossy().to_string();
     let ctx = Context::root("agent-demo");
-    let (tools, _) = provide_tools(&ctx).await?;
+    let (tools, pipeline) = provide_tools(&ctx).await?;
     let fs = provide_fs(&ctx).await?;
     let shell = provide_shell(&ctx).await?;
     let _jobs = provide_jobs(&ctx).await?;
@@ -73,6 +73,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let _fs_tools = mount_tool_fs(&ctx, fs.clone(), ToolFsConfig::default()).await?;
     let _bash_tools = mount_tool_bash(&ctx, shell, ToolBashConfig::default()).await?;
+    // `mount_tool_bash` enables its own fail-closed approval gate. This demo
+    // intentionally runs without an approval answerer, so opt out afterwards.
+    pipeline.allow_unapproved();
     let _provider = llm.register(scripted_provider());
     llm.set_default("scripted");
 
@@ -81,6 +84,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let loop_ = AgentLoop::new(llm, tools)
         .with_max_steps(4)
+        .with_pipeline(pipeline)
         .with_call_parser(Arc::new(move |text: &str| parse_calls(text, &path_str)));
     let run = loop_.run("create and verify a file").await?;
 
