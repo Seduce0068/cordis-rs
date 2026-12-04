@@ -3799,6 +3799,176 @@ async fn sandbox_policy_middleware_blocks_writes_in_read_only() {
     );
 }
 
+#[test]
+fn sandbox_write_path_check_confines_to_workspace() {
+    use cordis_rs::core_services::SandboxMode;
+    use cordis_rs::plugin_ports::{
+        ResolvedPolicy, SandboxRoots, SandboxWriteDenial, check_write_path,
+    };
+    use std::path::Path;
+
+    let guard = TempDirGuard::new("sandbox-write-check");
+    let workspace = guard.path().join("workspace");
+    let outside = guard.path().join("outside");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("secret.txt"), "x").unwrap();
+
+    let policy = ResolvedPolicy {
+        mode: SandboxMode::WorkspaceWrite,
+        workspace_root: workspace.clone(),
+        additional_writable_roots: Vec::new(),
+        session_id: None,
+    };
+    let roots = SandboxRoots::from_policy(&policy);
+
+    // Normal case: existing and not-yet-created files under the root, plus the
+    // workspace root itself.
+    assert!(check_write_path(&roots, &workspace, &workspace.join("ok.txt")).is_ok());
+    assert!(check_write_path(&roots, &workspace, Path::new("nested/new.txt")).is_ok());
+    assert!(check_write_path(&roots, &workspace, &workspace).is_ok());
+
+    // `..` traversal is rejected even when it would lexically stay inside.
+    assert_eq!(
+        check_write_path(&roots, &workspace, Path::new("../outside/secret.txt")),
+        Err(SandboxWriteDenial::ParentTraversal)
+    );
+    assert_eq!(
+        check_write_path(&roots, &workspace, Path::new("a/../../outside/secret.txt")),
+        Err(SandboxWriteDenial::ParentTraversal)
+    );
+
+    // An absolute path outside the workspace root is rejected.
+    assert_eq!(
+        check_write_path(&roots, &workspace, &outside.join("secret.txt")),
+        Err(SandboxWriteDenial::OutsideRoot)
+    );
+
+    // Symlinks that resolve outside the root are rejected, both for a directory
+    // and a single file.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, workspace.join("link-dir")).unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.txt"), workspace.join("link-file"))
+            .unwrap();
+        assert_eq!(
+            check_write_path(&roots, &workspace, Path::new("link-dir/secret.txt")),
+            Err(SandboxWriteDenial::OutsideRoot)
+        );
+        assert_eq!(
+            check_write_path(&roots, &workspace, Path::new("link-file")),
+            Err(SandboxWriteDenial::OutsideRoot)
+        );
+    }
+
+    // Additional registrable roots widen the boundary explicitly.
+    let widened = ResolvedPolicy {
+        additional_writable_roots: vec![outside.clone()],
+        ..policy
+    };
+    let roots = SandboxRoots::from_policy(&widened);
+    assert!(check_write_path(&roots, &workspace, &outside.join("secret.txt")).is_ok());
+}
+
+#[tokio::test]
+async fn sandbox_workspace_write_middleware_blocks_escaping_paths() {
+    use cordis_rs::core_services::{SandboxMode, provide_sessions};
+    use cordis_rs::plugin_ports::{
+        SandboxPolicyConfig, WORKSPACE_WRITE_PATH_MARKER, mount_sandbox_policy,
+        sandbox_policy_middleware,
+    };
+
+    let guard = TempDirGuard::new("sandbox-write-mw");
+    let workspace = guard.path().join("workspace");
+    let outside = guard.path().join("outside");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("secret.txt"), "x").unwrap();
+
+    let ctx = Context::root("sandbox-write-mw");
+    provide_sessions(&ctx).await.unwrap();
+    let (registry, pipeline) = provide_tools(&ctx).await.unwrap();
+    pipeline.allow_unapproved();
+    registry.register(ToolDefinition::new(
+        "write",
+        "write a file",
+        Arc::new(|_args, _exec| Box::pin(async { Ok(ToolOutput::text("written")) })),
+    ));
+
+    let config_ctx = Context::root("sandbox-write-mw-config");
+    provide_sessions(&config_ctx).await.unwrap();
+    let service = mount_sandbox_policy(
+        &config_ctx,
+        SandboxPolicyConfig {
+            mode: SandboxMode::WorkspaceWrite,
+            workspace_root: workspace.clone(),
+            additional_writable_roots: Vec::new(),
+        },
+    )
+    .await
+    .unwrap();
+    let _gate = pipeline.use_middleware(sandbox_policy_middleware(service.resolve(None, None)));
+    let exec = ToolExecContext::agent("a");
+
+    // In-workspace writes pass, including the workspace root itself.
+    for target in [
+        workspace.join("ok.txt").display().to_string(),
+        workspace.display().to_string(),
+    ] {
+        assert!(
+            pipeline
+                .run(
+                    &registry,
+                    "write",
+                    serde_json::json!({ "file_path": target }),
+                    exec.clone()
+                )
+                .await
+                .is_ok()
+        );
+    }
+
+    // `..`, absolute escapes and symlinked escapes are rejected fail-closed.
+    let mut escapes = vec![
+        "../outside/secret.txt".to_string(),
+        outside.join("secret.txt").display().to_string(),
+    ];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, workspace.join("link-dir")).unwrap();
+        escapes.push("link-dir/secret.txt".to_string());
+    }
+    for target in escapes {
+        let error = pipeline
+            .run(
+                &registry,
+                "write",
+                serde_json::json!({ "file_path": target }),
+                exec.clone(),
+            )
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains(WORKSPACE_WRITE_PATH_MARKER));
+    }
+
+    // The bash `workdir` argument is checked the same way.
+    registry.register(ToolDefinition::new(
+        "bash",
+        "run a command",
+        Arc::new(|_args, _exec| Box::pin(async { Ok(ToolOutput::text("ran")) })),
+    ));
+    let error = pipeline
+        .run(
+            &registry,
+            "bash",
+            serde_json::json!({ "command": "true", "workdir": outside.display().to_string() }),
+            exec,
+        )
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains(WORKSPACE_WRITE_PATH_MARKER));
+}
+
 #[tokio::test]
 async fn goal_round_driver_queues_and_fences_rounds() {
     use cordis_rs::core_services::{AgentRecord, provide_agents, provide_goals, provide_sessions};

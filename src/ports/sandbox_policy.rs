@@ -206,19 +206,154 @@ pub fn is_write_tool(name: &str) -> bool {
     WRITE_TOOLS.contains(&name)
 }
 
+/// Marker for workspace-write boundary denials, shared with hosts so they can
+/// match the error without duplicating the message text.
+pub const WORKSPACE_WRITE_PATH_MARKER: &str = "SANDBOX_PATH_DENIED";
+
+/// Canonical writable roots for a resolved `workspace-write` policy. Roots that
+/// cannot be canonicalized are dropped, so the check fails closed instead of
+/// trusting an unresolvable path.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SandboxRoots {
+    roots: Vec<PathBuf>,
+}
+
+impl SandboxRoots {
+    /// Canonicalize the workspace root plus additional writable roots.
+    pub fn from_policy(policy: &ResolvedPolicy) -> Self {
+        let mut roots = Vec::new();
+        for root in
+            std::iter::once(&policy.workspace_root).chain(policy.additional_writable_roots.iter())
+        {
+            match std::fs::canonicalize(root) {
+                Ok(canonical) if !roots.contains(&canonical) => roots.push(canonical),
+                _ => {}
+            }
+        }
+        Self { roots }
+    }
+
+    /// True when the (already canonical) path is at or under any writable root.
+    fn contains(&self, path: &Path) -> bool {
+        self.roots.iter().any(|root| path.starts_with(root))
+    }
+}
+
+/// Why a write path was rejected under `workspace-write`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SandboxWriteDenial {
+    /// The path traverses `..` rather than a canonical location.
+    ParentTraversal,
+    /// The path resolves outside every writable root, or no root is usable.
+    OutsideRoot,
+    /// The path could not be resolved (for example, an inaccessible prefix).
+    Unresolvable,
+}
+
+impl std::fmt::Display for SandboxWriteDenial {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let reason = match self {
+            Self::ParentTraversal => "parent traversal is not allowed",
+            Self::OutsideRoot => "path is outside the writable roots",
+            Self::Unresolvable => "path could not be resolved",
+        };
+        write!(f, "{WORKSPACE_WRITE_PATH_MARKER}: {reason}")
+    }
+}
+
+/// Canonicalize `path`, resolving symlinks in the existing prefix and keeping
+/// the not-yet-existing tail lexical. Fails closed when no prefix resolves
+/// (swarm review R2-ER pattern, shared with `fs::resolve`).
+fn canonicalize_allow_missing(path: &Path) -> std::result::Result<PathBuf, SandboxWriteDenial> {
+    if path
+        .components()
+        .any(|c| c == std::path::Component::ParentDir)
+    {
+        return Err(SandboxWriteDenial::ParentTraversal);
+    }
+    if let Ok(canonical) = std::fs::canonicalize(path) {
+        return Ok(canonical);
+    }
+    let mut ancestor = path;
+    let mut tail = Vec::new();
+    while !ancestor.exists() {
+        let Some(name) = ancestor.file_name() else {
+            return Err(SandboxWriteDenial::Unresolvable);
+        };
+        tail.push(name.to_os_string());
+        let Some(parent) = ancestor.parent() else {
+            return Err(SandboxWriteDenial::Unresolvable);
+        };
+        ancestor = parent;
+    }
+    let mut resolved =
+        std::fs::canonicalize(ancestor).map_err(|_| SandboxWriteDenial::Unresolvable)?;
+    for component in tail.iter().rev() {
+        resolved.push(component);
+    }
+    Ok(resolved)
+}
+
+/// Validate that `path` stays inside the canonical writable roots. Relative
+/// paths are resolved against `workspace_root`; `..`, absolute escapes and
+/// symlinks that leave the roots are rejected.
+pub fn check_write_path(
+    roots: &SandboxRoots,
+    workspace_root: &Path,
+    path: &Path,
+) -> std::result::Result<PathBuf, SandboxWriteDenial> {
+    let joined = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        workspace_root.join(path)
+    };
+    let canonical = canonicalize_allow_missing(&joined)?;
+    if roots.contains(&canonical) {
+        Ok(canonical)
+    } else {
+        Err(SandboxWriteDenial::OutsideRoot)
+    }
+}
+
+/// Argument keys that carry a write destination or working directory. These
+/// are the tool-facing path fields (`fs`/`edit`/`write` use `file_path`,
+/// `str_replace_editor` uses `path`, `bash` uses `workdir`).
+const WRITE_PATH_ARGS: [&str; 3] = ["file_path", "path", "workdir"];
+
 /// Build a pre-execute middleware that enforces a resolved sandbox policy.
-/// `ReadOnly` blocks write tools; other modes delegate. Opt-in: register via
-/// `ToolPipeline::use_middleware` (phase 1, no runner-level confinement).
+/// `ReadOnly` blocks every tool. `WorkspaceWrite` additionally confines explicit
+/// path arguments (`file_path`, `path`, `workdir`) to the canonical writable
+/// roots; because the pipeline middleware does not receive a tool name, this is
+/// intentionally coarse and also confines read targets of the file tools
+/// (fail-closed). Tools without a path argument and shell bodies still rely on
+/// the backend/approval layers (phase 1, no runner-level confinement). Opt-in:
+/// register via `ToolPipeline::use_middleware`.
 pub fn sandbox_policy_middleware(
     resolved: ResolvedPolicy,
 ) -> crate::services::tools::ToolMiddleware {
+    let roots = SandboxRoots::from_policy(&resolved);
     std::sync::Arc::new(move |_args, _exec, next| {
         let blocked = resolved.mode == SandboxMode::ReadOnly;
+        let restricted = resolved.mode == SandboxMode::WorkspaceWrite;
+        let roots = roots.clone();
+        let workspace_root = resolved.workspace_root.clone();
         Box::pin(async move {
             if blocked {
                 return Err(crate::services::tools::ToolError::Execution(
                     "blocked by sandbox policy: read-only mode".to_string(),
                 ));
+            }
+            if restricted {
+                for key in WRITE_PATH_ARGS {
+                    if let Some(path) = _args.get(key).and_then(|value| value.as_str())
+                        && let Err(denial) =
+                            check_write_path(&roots, &workspace_root, Path::new(path))
+                    {
+                        return Err(crate::services::tools::ToolError::Execution(format!(
+                            "blocked by sandbox policy: {denial}: {key}={path}"
+                        )));
+                    }
+                }
             }
             next(_args, _exec).await
         })
