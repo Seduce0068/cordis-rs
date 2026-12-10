@@ -1,2 +1,5 @@
 /target/
 Cargo.lock.bak
+
+# Lean build output (formal/) — artifacts only, no sources tracked here.
+/formal/.lake/
