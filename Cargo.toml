@@ -17,14 +17,15 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 url = "2"
-tokio = { version = "=1.54.1", features = ["sync", "rt", "time", "process", "io-util"] }
+tokio = { version = "1.54", features = ["sync", "rt", "time", "process", "io-util"] }
 
 [dev-dependencies]
 # Cargo unions features: the library needs sync/rt/time/process/io-util (Shell
 # uses tokio::process and io-util), while tests add macros and rt-multi-thread.
-# Keep this in sync with the library feature list above. The exact pin is shared
-# to avoid dependency skew.
-tokio = { version = "=1.54.1", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
+# Keep this in sync with the library feature list above. Both entries share the
+# same caret range so the single Cargo.lock resolves one tokio version (no skew),
+# while cargo update can still move to the latest compatible release.
+tokio = { version = "1.54", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
 
 [profile.dev]
 # debuginfo は line tables のみに抑制し、バックトレースは保持する。
