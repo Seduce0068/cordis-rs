@@ -51,7 +51,7 @@ DSH の GPUI 再実装における最大の障壁だった Cordis プラグイ�
 
 - `scripts/verify.sh`: fmt → check → test → clippy → シークレットスキャン
   → markdownlint → cargo audit（未インストール時は `AUDIT_SKIP=1` 明示 opt-out 必須）
-  → example smoke → no-unsafe → doc-counts（CI の `extra_gates` と同順）
+  手順は `scripts/verify.sh` の実行順（fmt→check→test→clippy→check-secrets→check-markdown→smoke→no-unsafe→doc-counts→audit）です。CI では audit は rust-gates の入力として実行され、`extra_gates` には含まれません。
 - CI は共通ワークフロー `Seduce0068/workflows` の `rust-gates.yml@v1` に委譲
 - `extra_gates`: smoke-examples / check-no-unsafe / check-doc-counts /
   check-secrets（gitleaks） / check-markdown（全 Markdown、target/ と .git/ は除外）

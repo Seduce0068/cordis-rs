@@ -39,7 +39,7 @@ bash scripts/verify.sh
 
 `verify.sh` は fmt → check → test → clippy → シークレットスキャン → markdownlint
 → cargo audit → example smoke → no-unsafe → doc-counts を順に実行する
-（CI の `extra_gates` と同順）。
+手順は `scripts/verify.sh` の実行順（fmt→check→test→clippy→check-secrets→check-markdown→smoke→no-unsafe→doc-counts→audit）です。CI では audit は rust-gates の入力として実行され、`extra_gates` には含まれません。
 **CI は共通ワークフロー `rust-gates.yml@v1` に委譲**されており、extra_gates に
 smoke / no-unsafe / doc-counts / secrets / markdown が接続されている。
 
