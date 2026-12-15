@@ -1,1 +1,2 @@
-e87ccd7ffda4fe97879ef0baf2ae76022c7397f9:tests/official_plugin_ports.rs:generic-password:3393
+# False positive on redacted test fixture ("password": "REDACTED")
+17222bba707975ed959576c2b4bbbd79b5c4638e:tests/official_plugin_ports.rs:generic-password:3393
