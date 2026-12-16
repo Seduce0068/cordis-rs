@@ -5,6 +5,7 @@
 //! `packages/skill/skill-filesystem/src/index.ts` in
 //! deepseek-ai/deepseek-harness (MIT), read as untrusted reference data.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -12,6 +13,10 @@ use async_trait::async_trait;
 
 use crate::services::skills::{Skill, SkillProvider, SkillRegistry};
 use crate::{Context, Result};
+
+/// Maximum number of bytes read from a single `SKILL.md` when extracting its
+/// description, bounding memory use on oversized files.
+pub const MAX_SKILL_MD_BYTES: u64 = 64 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct SkillFsConfig {
@@ -36,14 +41,28 @@ pub fn discover(root: &Path, source: &str) -> Vec<Skill> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return skills;
     };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    paths.sort();
+    for path in paths {
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let file_type = meta.file_type();
+        if file_type.is_symlink() {
+            continue;
+        }
+        if file_type.is_dir() {
             let skill_md = path.join("SKILL.md");
-            if skill_md.is_file() {
+            let Ok(skill_meta) = std::fs::symlink_metadata(&skill_md) else {
+                continue;
+            };
+            let skill_type = skill_meta.file_type();
+            if !skill_type.is_symlink() && skill_type.is_file() {
                 skills.push(skill_from_dir(&path, source));
             }
-        } else if path.file_name().and_then(|name| name.to_str()) == Some("SKILL.md") {
+        } else if file_type.is_file()
+            && path.file_name().and_then(|name| name.to_str()) == Some("SKILL.md")
+        {
             // A flat skill file directly in the root: use the directory name.
             let name = root
                 .file_name()
@@ -76,9 +95,24 @@ fn skill_from_dir(path: &Path, source: &str) -> Skill {
 }
 
 fn read_description(path: &Path) -> String {
-    let Ok(content) = std::fs::read_to_string(path) else {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
         return String::new();
     };
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return String::new();
+    }
+    let Ok(file) = std::fs::File::open(path) else {
+        return String::new();
+    };
+    let mut bytes = Vec::new();
+    if file
+        .take(MAX_SKILL_MD_BYTES)
+        .read_to_end(&mut bytes)
+        .is_err()
+    {
+        return String::new();
+    }
+    let content = String::from_utf8_lossy(&bytes);
     // Skip a YAML frontmatter block if present, then take the first non-empty
     // line that is not a heading as the description.
     let mut in_frontmatter = false;
@@ -158,4 +192,49 @@ pub async fn mount(ctx: &Context, config: SkillFsConfig) -> Result<SkillRegistry
         return Err(error);
     }
     Ok(registry)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discover_sorts_entries_rejects_symlinks_and_bounds_reads() {
+        let base =
+            std::env::temp_dir().join(format!("cordis-skill-fs-hardening-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("skills");
+        std::fs::create_dir_all(root.join("zeta")).unwrap();
+        std::fs::create_dir_all(root.join("alpha")).unwrap();
+        std::fs::create_dir_all(root.join("huge")).unwrap();
+        std::fs::write(root.join("zeta/SKILL.md"), "# Zeta\nZeta description\n").unwrap();
+        std::fs::write(root.join("alpha/SKILL.md"), "# Alpha\nAlpha description\n").unwrap();
+
+        // Oversized file: description beyond MAX_SKILL_MD_BYTES must not be read.
+        let mut oversized = "# Huge\n".to_string();
+        oversized.push_str(&"\n".repeat(MAX_SKILL_MD_BYTES as usize + 128));
+        oversized.push_str("Should not be read\n");
+        std::fs::write(root.join("huge/SKILL.md"), oversized).unwrap();
+
+        #[cfg(unix)]
+        {
+            let outside = base.join("outside");
+            std::fs::create_dir_all(&outside).unwrap();
+            std::fs::write(outside.join("SKILL.md"), "Secret outside skill\n").unwrap();
+            std::os::unix::fs::symlink(&outside, root.join("linked-dir")).unwrap();
+
+            std::fs::create_dir_all(root.join("linked-file")).unwrap();
+            std::os::unix::fs::symlink(outside.join("SKILL.md"), root.join("linked-file/SKILL.md"))
+                .unwrap();
+        }
+
+        let discovered = discover(&root, "filesystem");
+        let names: Vec<&str> = discovered.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, vec!["alpha", "huge", "zeta"]);
+        assert_eq!(discovered[0].description, "Alpha description");
+        assert_eq!(discovered[1].description, "");
+        assert_eq!(discovered[2].description, "Zeta description");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
