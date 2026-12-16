@@ -135,7 +135,7 @@ bash scripts/smoke-examples.sh
 # examples/ 直下の .rs はすべて実行可能な smoke target として自動検出される。
 # 共有ヘルパは examples/fixtures/ 等に置くこと（smoke 対象外）。
 
-# fmt / check / test / clippy / シークレットスキャン / markdownlint / audit / smoke / no-unsafe / doc-counts をまとめて実行
+# fmt / check / test / clippy / シークレットスキャン / markdownlint / smoke / no-unsafe / doc-counts / audit をまとめて実行
 bash scripts/verify.sh
 # cargo-audit が未インストールの場合は明示的な opt-out が必要:
 #   AUDIT_SKIP=1 bash scripts/verify.sh
@@ -147,7 +147,7 @@ bash scripts/check-markdown.sh
 # シークレットスキャンは pre-commit が主軸、CI が最終ゲート（AGENTS.md §4）。
 # ローカルで有効化する場合（pre-commit 自体は要インストール）:
 #   pre-commit install
-# gitleaks は CI では必須（未インストールなら check-secrets.sh が失敗する）。
+# CI の最終ゲートは Betterleaks 専用ジョブ（secret-scan）です。check-secrets.sh は gitleaks 未導入時にインストールを試行し、失敗した場合は終了コード 1 になります。Betterleaks は導入時のみ任意で実行されます。
 bash scripts/check-secrets.sh
 ```
 
@@ -180,7 +180,7 @@ danger-full-access は allow）。
 ローカル再現）、`tests/production_ports.rs`（本番 port の mount 検証）に分かれています
 （テスト 398 件（統合 394 ＋ unit 4））。
 
-`mount_real_composition` は上流 `snapshots/sdk/text-turn/cordis.yml` の
+`mount_real_composition` は上流 `examples/fixtures/text-turn.cordis.yml`（上流 `snapshots/sdk/text-turn/cordis.yml` の同梱コピー） の
 6 エントリのうち port が存在するものだけを fiber として起動し、
 failed / skipped を id と理由付きで一覧出力します（診断レポート）。
 

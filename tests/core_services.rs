@@ -3859,6 +3859,20 @@ fn sandbox_write_path_check_confines_to_workspace() {
             check_write_path(&roots, &workspace, Path::new("link-file")),
             Err(SandboxWriteDenial::OutsideRoot)
         );
+        // Dangling symlinks pointing to not-yet-existing targets outside the root
+        // must fail closed rather than lexically resolving inside the workspace.
+        std::os::unix::fs::symlink(outside.join("new.txt"), workspace.join("dangling-file"))
+            .unwrap();
+        std::os::unix::fs::symlink(outside.join("new-dir"), workspace.join("dangling-dir"))
+            .unwrap();
+        assert_eq!(
+            check_write_path(&roots, &workspace, Path::new("dangling-file")),
+            Err(SandboxWriteDenial::Unresolvable)
+        );
+        assert_eq!(
+            check_write_path(&roots, &workspace, Path::new("dangling-dir/pwned.txt")),
+            Err(SandboxWriteDenial::Unresolvable)
+        );
     }
 
     // Additional registrable roots widen the boundary explicitly.
@@ -4979,6 +4993,23 @@ async fn provide_scoped_fs_rejects_outside_paths_and_symlink_roots() {
 
     // Absolute path outside root is rejected (scoped root enforced).
     assert!(fs.read_text(outside.to_str().unwrap()).is_err());
+
+    // Parent traversal through a not-yet-existing directory cannot escape root.
+    let escaped_via_parent = base.join("escaped-parent.txt");
+    assert!(
+        fs.write_text("missing/../../escaped-parent.txt", "bad")
+            .is_err()
+    );
+    assert!(!escaped_via_parent.exists());
+
+    // Dangling symlinks pointing outside root cannot be used to create files outside root.
+    #[cfg(unix)]
+    {
+        let escaped_via_symlink = base.join("escaped-symlink.txt");
+        std::os::unix::fs::symlink(&escaped_via_symlink, root.join("dangling-out")).unwrap();
+        assert!(fs.write_text("dangling-out", "bad").is_err());
+        assert!(!escaped_via_symlink.exists());
+    }
 
     // A symlinked root pointing outside is rejected at construction and every
     // operation fails closed (canonical root fixed at construction).

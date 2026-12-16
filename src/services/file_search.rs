@@ -113,6 +113,7 @@ impl WorkspaceFileSearch {
             &root,
             &excluded,
             config.max_entries,
+            0,
             &mut entries,
             &mut status,
         );
@@ -161,10 +162,11 @@ fn index_dir(
     dir: &Path,
     excluded: &BTreeSet<&str>,
     max_entries: usize,
+    depth: usize,
     out: &mut Vec<FileSearchCandidate>,
     status: &mut IndexStatus,
 ) {
-    if out.len() >= max_entries {
+    if out.len() >= max_entries || depth > 64 {
         status.truncated = true;
         return;
     }
@@ -195,6 +197,9 @@ fn index_dir(
         let name = entry.file_name();
         let name = name.to_string_lossy();
         let path = entry.path();
+        if entry.file_type().map(|ft| ft.is_symlink()).unwrap_or(false) {
+            continue;
+        }
         let is_dir = path.is_dir();
         if is_dir && excluded.contains(name.as_ref()) {
             continue;
@@ -207,7 +212,7 @@ fn index_dir(
             is_directory: is_dir,
         });
         if is_dir {
-            index_dir(root, &path, excluded, max_entries, out, status);
+            index_dir(root, &path, excluded, max_entries, depth + 1, out, status);
         }
     }
 }

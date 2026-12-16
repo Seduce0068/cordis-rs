@@ -1984,7 +1984,7 @@ async fn mcp_resources_registers_three_tools_and_validates_server() {
     registry.register(
         "demo".to_string(),
         std::sync::Arc::new(|method, params| {
-            let resources = serde_json::json!([{ "uri": "file:///a", "name": "a" }]);
+            let resources = serde_json::json!([{ "uri": "https://demo/a", "name": "a" }]);
             Ok(match method {
                 "resources/list" => serde_json::json!({ "resources": resources }),
                 "resources/read" => serde_json::json!({ "contents": [{ "uri": params["uri"] }] }),
@@ -2007,13 +2007,13 @@ async fn mcp_resources_registers_three_tools_and_validates_server() {
     let read = tools
         .invoke(
             READ_RESOURCE,
-            serde_json::json!({ "server": "demo", "uri": "file:///a" }),
+            serde_json::json!({ "server": "demo", "uri": "https://demo/a" }),
             ToolExecContext::agent("a"),
         )
         .await
         .unwrap();
-    assert_eq!(read.content["contents"][0]["uri"], "file:///a");
-    assert!(read.rendered[0].contains("file:///a"));
+    assert_eq!(read.content["contents"][0]["uri"], "https://demo/a");
+    assert!(read.rendered[0].contains("https://demo/a"));
 
     assert!(registry.unregister("demo"));
 }
@@ -3326,6 +3326,15 @@ fn workspace_path_helpers_handle_posix_windows_and_control_chars() {
     assert_eq!(
         resolve_workspace_path(Some("/work"), "./src/main.rs"),
         "/work/src/main.rs"
+    );
+    assert_eq!(resolve_workspace_path(Some("/work"), ".env"), "/work/.env");
+    assert_eq!(
+        resolve_workspace_path(Some("/work"), "./.github/workflows/ci.yml"),
+        "/work/.github/workflows/ci.yml"
+    );
+    assert_eq!(
+        resolve_workspace_path(Some(r"C:\work"), r".\.env"),
+        r"C:\work\.env"
     );
     assert_eq!(resolve_workspace_path(None, "rel"), "rel");
     assert_eq!(

@@ -52,7 +52,11 @@ macro_rules! typed_event {
 
             pub fn take_decode_errors() -> Vec<$crate::EventDecodeError> {
                 let store = $store.get_or_init(|| std::sync::Mutex::new(Vec::new()));
-                std::mem::take(&mut *store.lock().expect("decode error store poisoned"))
+                std::mem::take(
+                    &mut *store
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                )
             }
 
             pub fn on<F>(ctx: &$crate::Context, listener: F) -> $crate::Disposer
@@ -201,7 +205,7 @@ impl EventRegistry {
     fn slot(&self, key: SlotKey) -> ErasedListeners {
         self.slots
             .write()
-            .expect("event slots poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry(key)
             .or_default()
             .clone()
@@ -212,7 +216,7 @@ impl EventRegistry {
     fn try_slot(&self, key: &SlotKey) -> Option<ErasedListeners> {
         self.slots
             .read()
-            .expect("event slots poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(key)
             .cloned()
     }
@@ -237,10 +241,12 @@ impl EventRegistry {
         // (swarm review R1-AP).
         self.meta
             .write()
-            .expect("event meta poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(id, HookMeta { options });
         let binding = self.slot(key);
-        let mut slot = binding.write().expect("event slot poisoned");
+        let mut slot = binding
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if options.prepend {
             slot.insert(0, (id, Arc::new(listener)));
         } else {
@@ -269,17 +275,20 @@ impl EventRegistry {
     {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let fired = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        self.meta.write().expect("event meta poisoned").insert(
-            id,
-            HookMeta {
-                options: EventOptions::default(),
-            },
-        );
+        self.meta
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                id,
+                HookMeta {
+                    options: EventOptions::default(),
+                },
+            );
         let wrapper = make_wrapper(id, fired.clone(), listener);
         let binding = self.slot(key);
         binding
             .write()
-            .expect("event slot poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push((id, std::sync::Arc::new(wrapper)));
         (id, fired)
     }
@@ -292,7 +301,10 @@ impl EventRegistry {
         let Some(erased) = self.try_slot(&key) else {
             return Vec::new();
         };
-        let erased = erased.read().expect("event slot poisoned").clone();
+        let erased = erased
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         erased
             .into_iter()
             .filter_map(|(id, listener)| {
@@ -308,7 +320,7 @@ impl EventRegistry {
     pub fn is_global(&self, id: u64) -> bool {
         self.meta
             .read()
-            .expect("event meta poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&id)
             .is_some_and(|meta| meta.options.global)
     }
@@ -316,7 +328,9 @@ impl EventRegistry {
     /// Replace a listener in place by id (used by `once` wrapping).
     pub fn replace<T: Send + Sync + 'static>(&self, key: SlotKey, id: u64, listener: T) -> bool {
         let binding = self.slot(key);
-        let mut slot = binding.write().expect("event slot poisoned");
+        let mut slot = binding
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(entry) = slot.iter_mut().find(|(current, _)| *current == id) {
             entry.1 = Arc::new(listener);
             true
@@ -331,12 +345,15 @@ impl EventRegistry {
         if let Some(binding) = self.try_slot(&key) {
             binding
                 .write()
-                .expect("event slot poisoned")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .retain(|(current, _)| *current != id);
         }
         // Drop the option metadata too; otherwise HookMeta accumulates in
         // long-running hosts even after every listener is unloaded.
-        self.meta.write().expect("event meta poisoned").remove(&id);
+        self.meta
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&id);
         Ok(())
     }
 
@@ -345,7 +362,7 @@ impl EventRegistry {
     pub fn record_decode_error(&self, error: EventDecodeError) {
         self.decode_errors
             .write()
-            .expect("decode error store poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(error);
     }
 
@@ -355,13 +372,16 @@ impl EventRegistry {
             &mut *self
                 .decode_errors
                 .write()
-                .expect("decode error store poisoned"),
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
         )
     }
 
     /// Number of live hook metadata entries (test/observability accessor).
     pub fn meta_len(&self) -> usize {
-        self.meta.read().expect("event meta poisoned").len()
+        self.meta
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
     }
 
     pub fn snapshot<T>(&self, key: SlotKey) -> Vec<T>
@@ -371,7 +391,10 @@ impl EventRegistry {
         let Some(erased) = self.try_slot(&key) else {
             return Vec::new();
         };
-        let erased = erased.read().expect("event slot poisoned").clone();
+        let erased = erased
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         erased
             .into_iter()
             .filter_map(|(_, listener)| listener.downcast::<T>().ok().map(|arc| (*arc).clone()))
@@ -472,7 +495,9 @@ where
         let mut next: Next<A, R> = Arc::new(move |shared: Shared<A>| {
             let terminal = terminal.clone();
             Box::pin(async move {
-                let guard = shared.lock().expect("event args poisoned");
+                let guard = shared
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 Ok(terminal(&guard))
             }) as BoxFuture<'static, Result<R>>
         });

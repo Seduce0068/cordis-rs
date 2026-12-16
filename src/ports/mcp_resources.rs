@@ -168,12 +168,19 @@ impl McpResourceRegistry {
         })?;
         drop(guard);
         // Scheme allowlist is a local hardening extension (upstream has none).
-        if let Some(uri) = params.get("uri").and_then(|value| value.as_str())
-            && !entry.allowed_schemes.is_empty()
-        {
-            let allowed = entry.allowed_schemes.iter().any(|scheme| {
-                uri.starts_with(&format!("{scheme}://")) || uri.starts_with(&format!("{scheme}:"))
-            });
+        if let Some(uri) = params.get("uri").and_then(|value| value.as_str()) {
+            let uri_lower = uri.to_ascii_lowercase();
+            let allowed = if entry.allowed_schemes.is_empty() {
+                // Safe default set when no allowlist is configured (fail-closed
+                // for file/data and other sensitive schemes).
+                uri_lower.starts_with("http://") || uri_lower.starts_with("https://")
+            } else {
+                entry.allowed_schemes.iter().any(|scheme| {
+                    let s = scheme.to_ascii_lowercase();
+                    uri_lower.starts_with(&format!("{s}://"))
+                        || uri_lower.starts_with(&format!("{s}:"))
+                })
+            };
             if !allowed {
                 return Err(ToolError::InvalidArgs(format!(
                     "URI scheme not allowed for server '{server}'"

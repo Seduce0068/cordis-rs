@@ -575,7 +575,9 @@ fn intern_inject_name(name: &str) -> std::result::Result<&'static str, LoaderErr
     validate_inject_name(name)?;
     static INTERNED: OnceLock<Mutex<BTreeSet<&'static str>>> = OnceLock::new();
     let names = INTERNED.get_or_init(|| Mutex::new(BTreeSet::new()));
-    let mut names = names.lock().expect("inject name intern pool poisoned");
+    let mut names = names
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(interned) = names.get(name) {
         return Ok(interned);
     }
@@ -1197,6 +1199,36 @@ fn arithmetic(left: &Value, operator: &str, right: &Value) -> Option<Value> {
     }
 }
 
+fn canonicalize_existing_ancestor(
+    path: &std::path::Path,
+) -> std::result::Result<std::path::PathBuf, String> {
+    match std::fs::canonicalize(path) {
+        Ok(resolved) => Ok(resolved),
+        Err(_) => {
+            let mut ancestor = path;
+            let mut tail: Vec<std::ffi::OsString> = Vec::new();
+            loop {
+                if ancestor.exists() {
+                    break;
+                }
+                let name = ancestor
+                    .file_name()
+                    .ok_or_else(|| "path has no resolvable existing ancestor".to_string())?;
+                tail.push(name.to_os_string());
+                ancestor = ancestor
+                    .parent()
+                    .ok_or_else(|| "path has no resolvable existing ancestor".to_string())?;
+            }
+            let mut resolved = std::fs::canonicalize(ancestor)
+                .map_err(|error| format!("cannot resolve existing ancestor: {error}"))?;
+            for component in tail.into_iter().rev() {
+                resolved.push(component);
+            }
+            Ok(resolved)
+        }
+    }
+}
+
 fn evaluate_helper_call(
     expression: &str,
     vars: &VarTable,
@@ -1230,19 +1262,48 @@ fn evaluate_helper_call(
                 });
             };
             let candidate = std::path::Path::new(argument);
-            if candidate.is_absolute()
-                || candidate
-                    .components()
-                    .any(|component| matches!(component, std::path::Component::ParentDir))
+            if candidate.as_os_str().is_empty()
+                || candidate.is_absolute()
+                || candidate.components().any(|component| {
+                    matches!(
+                        component,
+                        std::path::Component::ParentDir
+                            | std::path::Component::RootDir
+                            | std::path::Component::Prefix(_)
+                    )
+                })
             {
                 return Err(LoaderError::InvalidExpression {
                     path: path.to_string(),
                     expression: expression.to_string(),
-                    reason: "dshHomePath rejects absolute paths and `..`".to_string(),
+                    reason: "dshHomePath rejects empty, absolute, prefixed, or `..` paths"
+                        .to_string(),
+                });
+            }
+            let joined = home.join(candidate);
+            let canonical_home = canonicalize_existing_ancestor(home).map_err(|reason| {
+                LoaderError::InvalidExpression {
+                    path: path.to_string(),
+                    expression: expression.to_string(),
+                    reason: format!("dshHomePath cannot resolve configured home: {reason}"),
+                }
+            })?;
+            let canonical_joined = canonicalize_existing_ancestor(&joined).map_err(|reason| {
+                LoaderError::InvalidExpression {
+                    path: path.to_string(),
+                    expression: expression.to_string(),
+                    reason: format!("dshHomePath cannot resolve path: {reason}"),
+                }
+            })?;
+            if !canonical_joined.starts_with(&canonical_home) {
+                return Err(LoaderError::InvalidExpression {
+                    path: path.to_string(),
+                    expression: expression.to_string(),
+                    reason: "dshHomePath resolves outside the configured home".to_string(),
                 });
             }
             Ok(Some(Value::String(
-                home.join(candidate).to_string_lossy().to_string(),
+                canonical_joined.to_string_lossy().to_string(),
             )))
         }
         "process.cwd" => {
@@ -1256,11 +1317,7 @@ fn evaluate_helper_call(
                 })?;
             Ok(Some(Value::String(home.to_string_lossy().to_string())))
         }
-        "process.execPath" => Ok(Some(Value::String(
-            std::env::current_exe()
-                .map(|path| path.to_string_lossy().to_string())
-                .unwrap_or_default(),
-        ))),
+        "process.execPath" => Ok(Some(Value::String("dsh".to_string()))),
         "String" => Ok(Some(Value::String(argument.to_string()))),
         "Number" => argument
             .parse::<i64>()
@@ -1928,14 +1985,11 @@ fn evaluate_member_access(
     }
 
     // Allowlisted process properties without a call (e.g. `process.execPath`).
+    // Return a stable alias, not the host executable path.
     if head == "process" && tail.starts_with('.') {
         let property = &tail[1..];
         if property == "execPath" {
-            return Ok(Some(Value::String(
-                std::env::current_exe()
-                    .map(|path| path.to_string_lossy().to_string())
-                    .unwrap_or_default(),
-            )));
+            return Ok(Some(Value::String("dsh".to_string())));
         }
     }
 

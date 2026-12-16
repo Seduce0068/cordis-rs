@@ -49,7 +49,16 @@ pub fn resolve_workspace_path(cwd: Option<&str>, path: &str) -> String {
         '/'
     };
     let base = cwd.trim_end_matches(['/', '\\']);
-    let relative = path.trim_start_matches(['.', '/', '\\']);
+    let mut relative = path;
+    loop {
+        if let Some(rest) = relative.strip_prefix("./") {
+            relative = rest;
+        } else if let Some(rest) = relative.strip_prefix(".\\") {
+            relative = rest;
+        } else {
+            break;
+        }
+    }
     format!("{base}{separator}{relative}")
 }
 

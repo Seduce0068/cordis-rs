@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! A Rust reimplementation of Cordis, the plugin runtime underneath DSH.
 //!
 //! Scope of this PoC: service registry, typed events with all five dispatch
