@@ -260,10 +260,15 @@ impl CompositionState {
     /// A missing file is a fresh start (`Ok` with empty overrides). Keys absent
     /// from the current YAML are kept as overrides (no schema allowlist); only
     /// non-boolean values are rejected (swarm review R20-DUAL5-05).
+    /// Maximum number of bytes accepted when loading a persisted composition state file.
+    pub const MAX_STATE_BYTES: u64 = 1024 * 1024;
+
     pub fn try_load(path: impl AsRef<std::path::Path>) -> std::result::Result<Self, LoaderError> {
+        use std::io::Read as _;
+
         let path = path.as_ref();
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
+        let file = match std::fs::File::open(path) {
+            Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Self::default());
             }
@@ -274,6 +279,28 @@ impl CompositionState {
                 )));
             }
         };
+        let mut bytes = Vec::new();
+        file.take(Self::MAX_STATE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| {
+                LoaderError::Structure(format!(
+                    "cannot read composition state {}: {error}",
+                    path.display()
+                ))
+            })?;
+        if bytes.len() as u64 > Self::MAX_STATE_BYTES {
+            return Err(LoaderError::Structure(format!(
+                "composition state {} exceeds {}-byte limit",
+                path.display(),
+                Self::MAX_STATE_BYTES
+            )));
+        }
+        let text = String::from_utf8(bytes).map_err(|error| {
+            LoaderError::Structure(format!(
+                "composition state {} is not valid UTF-8: {error}",
+                path.display()
+            ))
+        })?;
         let value: serde_json::Value = serde_json::from_str(&text).map_err(|error| {
             LoaderError::Structure(format!(
                 "invalid composition state JSON in {}: {error}",
@@ -1828,13 +1855,12 @@ fn evaluate_expression(
 /// Split at the first top-level occurrence of `separator`, ignoring quoted
 /// strings and nested brackets. Used for ternaries and comparisons.
 fn split_once_top_level<'a>(input: &'a str, separator: &str) -> Option<(&'a str, &'a str)> {
-    let bytes = input.as_bytes();
-    let separator_bytes = separator.as_bytes();
+    if separator.is_empty() {
+        return None;
+    }
     let mut depth = 0usize;
     let mut quote: Option<char> = None;
-    let mut index = 0usize;
-    while index < bytes.len() {
-        let ch = bytes[index] as char;
+    for (index, ch) in input.char_indices() {
         match ch {
             '"' | '\'' => {
                 if quote == Some(ch) {
@@ -1847,10 +1873,9 @@ fn split_once_top_level<'a>(input: &'a str, separator: &str) -> Option<(&'a str,
             ']' | '}' | ')' if quote.is_none() => depth = depth.saturating_sub(1),
             _ => {}
         }
-        if quote.is_none() && depth == 0 && bytes[index..].starts_with(separator_bytes) {
+        if quote.is_none() && depth == 0 && input[index..].starts_with(separator) {
             return Some((&input[..index], &input[index + separator.len()..]));
         }
-        index += 1;
     }
     None
 }
@@ -2229,5 +2254,38 @@ fn resolve_value(
             Ok(Value::Object(resolved))
         }
         other => Ok(other),
+    }
+}
+
+#[cfg(test)]
+mod loader_hardening_tests {
+    use super::*;
+
+    #[test]
+    fn composition_state_try_load_rejects_oversized_file() {
+        let dir =
+            std::env::temp_dir().join(format!("cordis-loader-oversized-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("state.json");
+        let oversized = " ".repeat((CompositionState::MAX_STATE_BYTES + 1) as usize);
+        std::fs::write(&path, oversized).unwrap();
+
+        let err = CompositionState::try_load(&path).unwrap_err();
+        assert!(
+            err.to_string().contains("limit"),
+            "expected size limit error, got: {err}"
+        );
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn split_once_top_level_handles_multibyte_and_empty_separator() {
+        assert_eq!(
+            split_once_top_level("あいう==えお", "=="),
+            Some(("あいう", "えお"))
+        );
+        assert_eq!(split_once_top_level("あいう", "い"), Some(("あ", "う")));
+        assert_eq!(split_once_top_level("abc", ""), None);
     }
 }
