@@ -3327,6 +3327,15 @@ fn workspace_path_helpers_handle_posix_windows_and_control_chars() {
         resolve_workspace_path(Some("/work"), "./src/main.rs"),
         "/work/src/main.rs"
     );
+    assert_eq!(resolve_workspace_path(Some("/work"), ".env"), "/work/.env");
+    assert_eq!(
+        resolve_workspace_path(Some("/work"), "./.github/workflows/ci.yml"),
+        "/work/.github/workflows/ci.yml"
+    );
+    assert_eq!(
+        resolve_workspace_path(Some(r"C:\work"), r".\.env"),
+        r"C:\work\.env"
+    );
     assert_eq!(resolve_workspace_path(None, "rel"), "rel");
     assert_eq!(
         abbreviate_home_path("/home/user/a", Some("/home/user")),
