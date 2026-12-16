@@ -277,6 +277,9 @@ fn canonicalize_allow_missing(path: &Path) -> std::result::Result<PathBuf, Sandb
     let mut ancestor = path;
     let mut tail = Vec::new();
     while !ancestor.exists() {
+        if std::fs::symlink_metadata(ancestor).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            return Err(SandboxWriteDenial::Unresolvable);
+        }
         let Some(name) = ancestor.file_name() else {
             return Err(SandboxWriteDenial::Unresolvable);
         };

@@ -112,9 +112,20 @@ impl FileSystem {
                 let canonical = match std::fs::canonicalize(&joined) {
                     Ok(resolved) => resolved,
                     Err(_) => {
+                        if joined
+                            .components()
+                            .any(|c| c == std::path::Component::ParentDir)
+                        {
+                            return Err(Error::Other(format!("{PATH_ESCAPE_MARKER}: {path}")));
+                        }
                         let mut ancestor = joined.as_path();
                         let mut tail = Vec::new();
                         while !ancestor.exists() {
+                            if std::fs::symlink_metadata(ancestor)
+                                .is_ok_and(|meta| meta.file_type().is_symlink())
+                            {
+                                return Err(Error::Other(format!("{PATH_ESCAPE_MARKER}: {path}")));
+                            }
                             let Some(name) = ancestor.file_name() else {
                                 return Err(Error::Other(format!("{PATH_ESCAPE_MARKER}: {path}")));
                             };
