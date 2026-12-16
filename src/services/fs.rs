@@ -29,6 +29,10 @@ pub enum WriteOperation {
 /// R16-DUAL03).
 pub const PATH_ESCAPE_MARKER: &str = "path escapes filesystem root";
 
+/// Maximum file size accepted by [`FileSystem::read_text`] and [`FileSystem::edit_text`].
+/// Matches `tool_fs::STREAM_MIN_SIZE` (10 MiB) so full-file reads remain bounded.
+pub const MAX_READ_TEXT_BYTES: usize = 10 * 1024 * 1024;
+
 /// Remove directories created by a failed write, deepest first. `remove_dir`
 /// is a no-op when a concurrent process put something inside, so another
 /// writer's files survive (swarm review R14-RB03 / R15-AS09).
@@ -172,8 +176,46 @@ impl FileSystem {
     }
 
     pub fn read_text(&self, path: &str) -> Result<String> {
+        use std::io::Read;
         let resolved = self.resolve(path)?;
-        std::fs::read_to_string(&resolved).map_err(|error| Error::Other(error.to_string()))
+        let pre_meta =
+            std::fs::metadata(&resolved).map_err(|error| Error::Other(error.to_string()))?;
+        if !pre_meta.is_file() {
+            return Err(Error::Other(format!(
+                "cannot read non-regular file: {}",
+                resolved.display()
+            )));
+        }
+        if pre_meta.len() > MAX_READ_TEXT_BYTES as u64 {
+            return Err(Error::Other(format!(
+                "file exceeds maximum read size of {MAX_READ_TEXT_BYTES} bytes"
+            )));
+        }
+        let file =
+            std::fs::File::open(&resolved).map_err(|error| Error::Other(error.to_string()))?;
+        let meta = file
+            .metadata()
+            .map_err(|error| Error::Other(error.to_string()))?;
+        if !meta.is_file() {
+            return Err(Error::Other(format!(
+                "cannot read non-regular file: {}",
+                resolved.display()
+            )));
+        }
+        let mut buf = Vec::with_capacity(
+            usize::try_from(meta.len())
+                .unwrap_or(MAX_READ_TEXT_BYTES)
+                .min(MAX_READ_TEXT_BYTES),
+        );
+        file.take((MAX_READ_TEXT_BYTES + 1) as u64)
+            .read_to_end(&mut buf)
+            .map_err(|error| Error::Other(error.to_string()))?;
+        if buf.len() > MAX_READ_TEXT_BYTES {
+            return Err(Error::Other(format!(
+                "file exceeds maximum read size of {MAX_READ_TEXT_BYTES} bytes"
+            )));
+        }
+        String::from_utf8(buf).map_err(|error| Error::Other(error.to_string()))
     }
 
     /// Read a bounded window of lines (1-based offset and limit). `limit` is
@@ -431,4 +473,43 @@ pub async fn provide_scoped(ctx: &crate::Context, root: impl AsRef<Path>) -> Res
     let fs = FileSystem::scoped(root);
     ctx.provide("fs", fs.clone()).await?;
     Ok(fs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "cordis_fs_test_{label}_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn read_text_rejects_directories_and_oversized_files() {
+        let dir = temp_dir("bounds");
+        let subdir = dir.join("subdir");
+        std::fs::create_dir_all(&subdir).unwrap();
+        let big = dir.join("big.txt");
+        std::fs::write(&big, vec![b'a'; MAX_READ_TEXT_BYTES + 1]).unwrap();
+        let ok = dir.join("ok.txt");
+        std::fs::write(&ok, "hello").unwrap();
+
+        let fs = FileSystem::scoped(&dir);
+        let dir_err = fs.read_text("subdir").unwrap_err().to_string();
+        assert!(dir_err.contains("non-regular file"), "{dir_err}");
+
+        let size_err = fs.read_text("big.txt").unwrap_err().to_string();
+        assert!(size_err.contains("maximum read size"), "{size_err}");
+
+        assert_eq!(fs.read_text("ok.txt").unwrap(), "hello");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
