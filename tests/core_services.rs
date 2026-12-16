@@ -5082,6 +5082,34 @@ async fn shell_output_cap_truncates_without_breaking_utf8() {
     assert!(std::str::from_utf8(unicode.stdout.as_bytes()).is_ok());
 }
 
+#[tokio::test]
+async fn shell_run_with_timeout_drains_large_stdout_and_stderr_without_pipe_deadlock() {
+    use cordis_rs::core_services::{Shell, ShellRequest};
+
+    let shell = Shell::new();
+    // Write >128 KiB to both stdout and stderr (exceeds the 64 KiB Linux pipe
+    // buffer). Without concurrent pipe draining during child.wait(), this
+    // blocks in the kernel and falsely times out.
+    let cmd = r"head -c 131072 /dev/zero | tr '\0' 'a'; head -c 131072 /dev/zero | tr '\0' 'b' >&2";
+    let request = ShellRequest::new(cmd).with_timeout(5_000);
+    let result = shell.run_with_timeout(&request).await.unwrap();
+    assert!(result.success);
+    assert_eq!(result.stdout.len(), 131_072);
+    assert_eq!(result.stderr.len(), 131_072);
+
+    // With max_output_bytes set, large output still completes cleanly and is
+    // truncated to the requested byte budget.
+    let capped = ShellRequest::new(cmd)
+        .with_timeout(5_000)
+        .with_max_output_bytes(64);
+    let capped_result = shell.run_with_timeout(&capped).await.unwrap();
+    assert!(capped_result.success);
+    assert!(capped_result.stdout.len() <= 64);
+    assert!(capped_result.stdout.ends_with("…[truncated]"));
+    assert!(capped_result.stderr.len() <= 64);
+    assert!(capped_result.stderr.ends_with("…[truncated]"));
+}
+
 #[test]
 fn read_window_streams_without_materialising_whole_file() {
     use cordis_rs::core_services::FileSystem;
