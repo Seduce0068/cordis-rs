@@ -4996,7 +4996,10 @@ async fn provide_scoped_fs_rejects_outside_paths_and_symlink_roots() {
 
     // Parent traversal through a not-yet-existing directory cannot escape root.
     let escaped_via_parent = base.join("escaped-parent.txt");
-    assert!(fs.write_text("missing/../../escaped-parent.txt", "bad").is_err());
+    assert!(
+        fs.write_text("missing/../../escaped-parent.txt", "bad")
+            .is_err()
+    );
     assert!(!escaped_via_parent.exists());
 
     // Dangling symlinks pointing outside root cannot be used to create files outside root.
