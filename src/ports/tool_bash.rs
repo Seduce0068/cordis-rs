@@ -93,11 +93,11 @@ fn render_result(result: &ShellResult) -> String {
     text
 }
 
-fn foreground_handler(shell: Shell) -> ToolHandler {
+fn foreground_handler(shell: Shell, config: ToolBashConfig) -> ToolHandler {
     Arc::new(move |args, _exec| {
         let shell = shell.clone();
+        let config = config.clone();
         Box::pin(async move {
-            let config = ToolBashConfig::default();
             let input = parse_bash_args(&args, &config)?;
             let mut request = ShellRequest::new(&input.command);
             if let Some(dir) = &input.workdir {
@@ -119,15 +119,16 @@ fn foreground_handler(shell: Shell) -> ToolHandler {
     })
 }
 
-fn background_handler(shell: Shell, jobs: JobRegistry) -> ToolHandler {
+fn background_handler(shell: Shell, jobs: JobRegistry, config: ToolBashConfig) -> ToolHandler {
     Arc::new(move |args, exec| {
         let shell = shell.clone();
         let jobs = jobs.clone();
+        let config = config.clone();
         // Bind the job owner to the caller's session so tool_jobs' session_id
         // fence matches (ADR-002 improvement, swarm review R2-FG06).
         let session = exec.session.clone();
         Box::pin(async move {
-            let input = parse_bash_args(&args, &ToolBashConfig::default())?;
+            let input = parse_bash_args(&args, &config)?;
             let handle = jobs
                 .start(session.clone())
                 .map_err(|error| ToolError::Execution(error.to_string()))?;
@@ -187,9 +188,9 @@ impl crate::Plugin for ToolBash {
             async move {
                 let handler: ToolHandler = match jobs {
                     Some(jobs) if config.enable_run_in_background => {
-                        background_handler((*shell).clone(), (*jobs).clone())
+                        background_handler((*shell).clone(), (*jobs).clone(), config.clone())
                     }
-                    _ => foreground_handler((*shell).clone()),
+                    _ => foreground_handler((*shell).clone(), config.clone()),
                 };
                 let disposer = tools.register(ToolDefinition::new("bash", DESCRIPTION, handler));
                 scope.on_dispose(move || async move { disposer.dispose().await });
@@ -237,4 +238,43 @@ pub fn job_handle(jobs: &JobRegistry, output: &ToolOutput) -> Option<JobHandle> 
         .get("job_id")
         .and_then(|value| value.as_u64())
         .and_then(|id| jobs.get(id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::tools::ToolExecContext;
+
+    fn exec_ctx() -> ToolExecContext {
+        ToolExecContext {
+            agent: None,
+            session: None,
+            signal_cancelled: false,
+            cancel_flag: None,
+        }
+    }
+
+    fn disabled_config() -> ToolBashConfig {
+        ToolBashConfig {
+            enable_run_in_background: false,
+            promote_on_timeout: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn foreground_handler_rejects_background_request_when_disabled() {
+        let handler = foreground_handler(Shell::new(), disabled_config());
+        let args = serde_json::json!({"command": "true", "run_in_background": true});
+        let result = handler(args, exec_ctx()).await;
+        assert!(matches!(result, Err(ToolError::InvalidArgs(_))));
+    }
+
+    #[tokio::test]
+    async fn background_handler_rejects_background_request_when_disabled() {
+        let handler =
+            background_handler(Shell::new(), JobRegistry::new(4, 65_536), disabled_config());
+        let args = serde_json::json!({"command": "true", "run_in_background": true});
+        let result = handler(args, exec_ctx()).await;
+        assert!(matches!(result, Err(ToolError::InvalidArgs(_))));
+    }
 }
