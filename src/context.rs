@@ -64,7 +64,7 @@ impl EffectScope {
     {
         self.children
             .lock()
-            .expect("effect scope poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(Disposer::new(cleanup));
     }
 
@@ -371,7 +371,7 @@ impl Context {
             .inner
             .services
             .write()
-            .expect("service registry poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if services.contains_key(&name) {
             return Err(Error::DuplicateService(name));
         }
@@ -384,7 +384,7 @@ impl Context {
         self.inner
             .service_generations
             .write()
-            .expect("service generation registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(name.clone(), generation);
         self.inner.service_added.notify_waiters();
         self.notify_fibers();
@@ -399,7 +399,7 @@ impl Context {
         self.inner
             .effects
             .lock()
-            .expect("effect list poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(disposer.clone());
         Ok(disposer)
     }
@@ -412,12 +412,12 @@ impl Context {
         self.inner
             .services
             .write()
-            .expect("service registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(name);
         self.inner
             .service_generations
             .write()
-            .expect("service generation registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(name);
         self.inner.service_added.notify_waiters();
     }
@@ -429,7 +429,7 @@ impl Context {
             .inner
             .service_generations
             .read()
-            .expect("service generation registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(name)
             .copied();
         if current != Some(generation) {
@@ -448,7 +448,7 @@ impl Context {
             .inner
             .service_generations
             .read()
-            .expect("service generation registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(name)
             .copied();
         if current != Some(generation) {
@@ -494,7 +494,7 @@ impl Context {
             .inner
             .fibers
             .write()
-            .expect("fiber registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(observer);
     }
 
@@ -505,7 +505,7 @@ impl Context {
             .inner
             .fibers
             .write()
-            .expect("fiber registry poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.retain(|weak| weak.strong_count() > 0);
         guard.clone()
     }
@@ -557,7 +557,7 @@ impl Context {
                 .inner
                 .services
                 .read()
-                .expect("service registry poisoned")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get(name)
         {
             return Some(service.clone());
@@ -662,7 +662,7 @@ impl Context {
             parent.clone().unwrap_or_else(|| self.effect_list());
         target_list
             .lock()
-            .expect("disposer list poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(placeholder.clone());
         let result = setup(scope).await;
         if result.is_err() {
@@ -682,7 +682,9 @@ impl Context {
             return disposer.dispose().await;
         }
         {
-            let mut list = target_list.lock().expect("disposer list poisoned");
+            let mut list = target_list
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             for slot in list.iter_mut() {
                 if slot.same_as(&placeholder) {
                     *slot = disposer;
@@ -697,7 +699,11 @@ impl Context {
 
     pub async fn dispose_effects(&self) -> Result<()> {
         let owned: Vec<Disposer> = {
-            let mut guard = self.inner.effects.lock().expect("effect list poisoned");
+            let mut guard = self
+                .inner
+                .effects
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             guard.drain(..).collect()
         };
         // Disposal runs in reverse registration order. Each disposer's own

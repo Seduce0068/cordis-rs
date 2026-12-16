@@ -146,10 +146,11 @@ pub fn decode_images(
         .iter()
         .map(|image| {
             Ok(DecodedImage {
-                data: decode_canonical_base64(
+                data: decode_canonical_base64_limited(
                     &image.data,
                     true,
                     AttachmentErrorCode::InvalidImageBase64,
+                    32 * 1024 * 1024,
                 )?,
                 media_type: image.media_type.clone(),
                 name: image.name.clone(),
@@ -160,5 +161,10 @@ pub fn decode_images(
 
 /// Validate one file upload (empty payload is a valid zero-byte file).
 pub fn decode_file(file: &EncodedFile) -> std::result::Result<Vec<u8>, AttachmentError> {
-    decode_canonical_base64(&file.data, false, AttachmentErrorCode::InvalidFileBase64)
+    decode_canonical_base64_limited(
+        &file.data,
+        false,
+        AttachmentErrorCode::InvalidFileBase64,
+        32 * 1024 * 1024,
+    )
 }

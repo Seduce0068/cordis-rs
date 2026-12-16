@@ -33,7 +33,9 @@ impl Disposer {
             let children = children.clone();
             async move {
                 let owned: Vec<Disposer> = {
-                    let mut guard = children.lock().expect("effect scope poisoned");
+                    let mut guard = children
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     guard.drain(..).collect()
                 };
                 let mut first_error = None;
@@ -54,7 +56,11 @@ impl Disposer {
     /// boolean disposer semantics). The cleanup is one-shot: even on error a
     /// later call returns `false`.
     pub async fn dispose_checked(&self) -> Result<bool> {
-        let maybe_setup = self.inner.lock().expect("disposer poisoned").take();
+        let maybe_setup = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         match maybe_setup {
             Some(setup) => {
                 setup().await?;
@@ -70,7 +76,10 @@ impl Disposer {
 
     /// Whether the cleanup has already been claimed, without awaiting it.
     pub fn is_spent(&self) -> bool {
-        self.inner.lock().expect("disposer poisoned").is_none()
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_none()
     }
 
     pub(crate) fn same_as(&self, other: &Self) -> bool {
@@ -81,6 +90,6 @@ impl Disposer {
 /// Remove a disposer from a list without taking ownership of it.
 pub(crate) fn drop_disposer(list: &Mutex<Vec<Disposer>>, target: &Disposer) {
     list.lock()
-        .expect("disposer list poisoned")
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .retain(|current| !current.same_as(target));
 }
