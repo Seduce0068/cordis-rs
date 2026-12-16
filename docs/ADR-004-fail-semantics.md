@@ -15,7 +15,7 @@ API 設計レビュー第3弾の指摘を受け、seam ごとの既定 fail 動�
 
 | seam | 既定 | 根拠 |
 | --- | --- | --- |
-| approval | ToolPipeline 既定は fail-open（`approval_required=false`）。`require_approval()` / `install_default_controls()` で fail-closed に切替 | 既存 host の後方互換を維持し、production では明示的に fail-closed を選ぶ |
+| approval | ToolPipeline 既定は fail-closed（`approval_required=true`）。`ApprovalService` 未登録時は approval unavailable で blocked。`allow_unapproved()` で明示 opt-out できる | 後方互換の旧 fail-open は opt-out としてのみ提供し、production では使用しない |
 | sandbox / path | fail-closed | セキュリティレビューで確認済み |
 | persistence (checkpoint) | fail-closed（`try_load`） | 破損を黙って 0 にするとログを二重処理する |
 | timeout | 構造化エラー結果（`Ok(ToolOutput)` + `is_error() == true`） | `Err` にすると retry が二重実行を起こすリスクがある |

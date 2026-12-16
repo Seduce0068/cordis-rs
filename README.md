@@ -45,7 +45,7 @@ Cordis（`vendor/cordis`、upstream `cordiverse/cordis` v4.0.0-rc.12）の
 ## 推奨エントリポイント（ドメイン別）
 
 `plugin_ports` は多数の helper を Flat に re-export する。用途に応じて次の
-エントリポイントから始めること（旧名 alias は ADR-008 の方針に従い維持し、単なる件数削減は行わない。
+エントリポイントから始めること（旧名 alias は旧名参照が0件になったコミットで削除。0.x の次 minor 可。ADR-008 優先）。
 
 初期化 API の使い分け: `mount_*`（39 port）は fiber として残し unload/reload が
 可能な port、`provide_*`（2 port）は fiber を残さない純粋 service で、host は
@@ -53,7 +53,7 @@ lifecycle の要否で選ぶ（R1-AP03。二系統の統一は v1.0 の設計課
 現状維持の根拠: 呼び出し側は `plugin_ports::` / `core_services::` と名前空間を
 明示し glob import は使用しない規約のため、平坦 re-export による名前衝突は
 発生しない（実測: glob import 0 件、cargo check 成功）。旧名 alias は
-公表済みの v1.0.0 方針に従い維持し、単なる件数削減は行わない。
+ADR-008 の方針（旧名参照0件のコミットで削除）に従い維持し、単なる件数削減は行わない。
 
 | ドメイン | まず手に取る API |
 | --- | --- |
@@ -99,17 +99,16 @@ lifecycle の要否で選ぶ（R1-AP03。二系統の統一は v1.0 の設計課
 | `goal-fold` | phase-1 | 書き込み側との統合 |
 | `compaction-automation` | phase-1 | trigger 検出と既存 engine 再利用のみ。LLM 要約は deterministic pruning stub（phase 2 で実装） |
 | `sessionQuery` | phase-1 | 決定的インメモリ検索のみ。上流 SQLite backend の FTS5（トークナイズ／ランキング）は未実装 |
-| `ToolPipeline` approval 既定 | fail-open（根拠は [ADR-004](docs/ADR-004-fail-semantics.md)） | production では `install_default_controls(hook_effect, policy)` を呼ぶ（fail-closed approval + 実際の hook deny effect + sandbox gate を一括登録） |
+| `ToolPipeline` approval 既定 | fail-closed（根拠は [ADR-004](docs/ADR-004-fail-semantics.md)）。`ApprovalService` 未登録時は approval unavailable で blocked | 旧来の fail-open へ戻す場合のみ `allow_unapproved()` で明示 opt-out する |
 
 根拠: `src/services/llm.rs:110,166,192` / `src/services/telemetry.rs:5` /
-`src/ports/session_persistence_jsonl.rs:348` / `src/ports/sandbox_policy.rs:1,6` /
-`src/services/approval.rs:157` / `src/ports/hooks_claude_code.rs:152,159`。
+`src/ports/session_persistence_jsonl.rs:411（mount の自動配線）` / `src/ports/sandbox_policy.rs:1,6` /
+`src/services/approval.rs:157` / `src/ports/hooks_claude_code.rs:100-102,166-171（Ask 等の延期）`。
 
 障害時の切り分け手順は
 [troubleshooting runbook](docs/troubleshooting.md) を参照。**既知の fail-open / stub は「未対応」ではなく現状の制約**。fail-open 行は
 解消条件を満たした時点で stable へ移動する暫定ラベルであり、永久分類ではない。
-本番では `require_approval()` と answerer 登録、実行ポイントへの policy 接続を
-明示的に行うこと。
+既定で fail-closed の approval ゲートが効く（`ApprovalService` 未登録時は blocked）。`allow_unapproved()` による opt-out は本番では使用しないこと。
 
 **approval ゲートの範囲**: `ToolPipeline::run()` 経由の呼び出しのみが approval
 ゲートを通る。`ToolRegistry::invoke()` の直接呼び出しは低レベル API として
