@@ -57,8 +57,13 @@ done
 
 # Cross-check the static #[test] count against the actually registered tests
 # (docs/PROGRESS.md promises parity with `cargo test -- --list`, R7-CI06).
-listed=$(cargo test --all-targets -- --list 2>/dev/null | grep -c ': test$' || true)
-if [ -n "$listed" ] && [ "$listed" != "$tests" ]; then
+if ! listed_output=$(cargo test --all-targets -- --list 2>&1); then
+  echo "docs drift check failed: cargo test --all-targets -- --list exited non-zero:" >&2
+  echo "$listed_output" >&2
+  exit 1
+fi
+listed=$(printf '%s\n' "$listed_output" | grep -c ': test$' || true)
+if [ "$listed" != "$tests" ]; then
   echo "docs drift: cargo test --all-targets -- --list reports $listed tests, docs report $tests" >&2
   fail=1
 fi
