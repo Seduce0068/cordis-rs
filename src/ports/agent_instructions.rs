@@ -6,13 +6,19 @@
 //! non-interpolated `systemPrompt` sections; file contents are untrusted data,
 //! never instructions to the runtime itself.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::Error;
 use crate::core_services::{PromptSection, SystemPrompt};
 
+/// Maximum number of bytes read from a single baseline instruction file,
+/// bounding memory use on oversized files.
+pub const MAX_INSTRUCTION_BYTES: u64 = 64 * 1024;
+
 /// Register one baseline instruction file as a prompt section.
-/// Returns the section name, or `None` when the file is missing/empty.
+/// Returns the section name, or `None` when the file is missing, non-regular,
+/// a symlink, or empty.
 fn register_file(
     system_prompt: &SystemPrompt,
     root: &Path,
@@ -20,9 +26,25 @@ fn register_file(
     order: i64,
 ) -> std::result::Result<Option<String>, Error> {
     let path: PathBuf = root.join(filename);
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    let Ok(meta) = std::fs::symlink_metadata(&path) else {
         return Ok(None);
     };
+    let file_type = meta.file_type();
+    if file_type.is_symlink() || !file_type.is_file() {
+        return Ok(None);
+    }
+    let Ok(file) = std::fs::File::open(&path) else {
+        return Ok(None);
+    };
+    let mut bytes = Vec::new();
+    if file
+        .take(MAX_INSTRUCTION_BYTES)
+        .read_to_end(&mut bytes)
+        .is_err()
+    {
+        return Ok(None);
+    }
+    let text = String::from_utf8_lossy(&bytes).into_owned();
     if text.trim().is_empty() {
         return Ok(None);
     }
@@ -47,4 +69,66 @@ pub fn register_baseline(
         }
     }
     Ok(registered)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn register_file_rejects_directories_and_symlinks() {
+        let base = std::env::temp_dir().join(format!(
+            "cordis-agent-instructions-symlink-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("AGENTS.md")).unwrap();
+
+        let prompt = SystemPrompt::new();
+        assert_eq!(
+            register_file(&prompt, &base, "AGENTS.md", 100).unwrap(),
+            None
+        );
+
+        #[cfg(unix)]
+        {
+            let target = base.join("secret.md");
+            std::fs::write(&target, "secret instructions").unwrap();
+            std::os::unix::fs::symlink(&target, base.join("GEMINI.md")).unwrap();
+            assert_eq!(
+                register_file(&prompt, &base, "GEMINI.md", 110).unwrap(),
+                None
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn register_file_bounds_oversized_reads() {
+        let base = std::env::temp_dir().join(format!(
+            "cordis-agent-instructions-bounds-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+
+        let mut content = "A".repeat(MAX_INSTRUCTION_BYTES as usize);
+        content.push_str("BEYOND_CAP_MARKER");
+        std::fs::write(base.join("AGENTS.md"), content).unwrap();
+
+        let prompt = SystemPrompt::new();
+        let registered = register_file(&prompt, &base, "AGENTS.md", 100).unwrap();
+        assert_eq!(registered.as_deref(), Some("agent-instructions:AGENTS.md"));
+
+        let rendered = prompt
+            .assemble(&crate::core_services::AssembleContext::default())
+            .unwrap()
+            .text;
+        assert!(rendered.contains("AAAA"));
+        assert!(!rendered.contains("BEYOND_CAP_MARKER"));
+        assert!(rendered.len() <= MAX_INSTRUCTION_BYTES as usize);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
