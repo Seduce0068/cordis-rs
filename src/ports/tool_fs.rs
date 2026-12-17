@@ -155,7 +155,12 @@ fn render_read(path: &str, window: &crate::services::fs::ReadWindow) -> String {
         "<path>{path}</path>\n<type>file</type>\n<content>\n{}\n</content>",
         window.content
     );
-    if window.total_lines > window.lines_returned {
+    if window.lines_returned == 0 && window.total_lines > 0 {
+        output.push_str(&format!(
+            "\n(showing 0 lines of {}; offset {} is past end of file)",
+            window.total_lines, window.start_line
+        ));
+    } else if window.lines_returned > 0 && window.total_lines > window.lines_returned {
         output.push_str(&format!(
             "\n(showing lines {}-{} of {})",
             window.start_line,
@@ -331,4 +336,25 @@ pub async fn mount(ctx: &Context, fs: FileSystem, config: ToolFsConfig) -> Resul
     })
     .await?;
     Ok((*tools).clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::fs::ReadWindow;
+
+    #[test]
+    fn render_read_handles_offset_past_eof_without_reversed_range() {
+        let rendered = render_read(
+            "notes.txt",
+            &ReadWindow {
+                content: String::new(),
+                total_lines: 5,
+                start_line: 10,
+                lines_returned: 0,
+            },
+        );
+        assert!(rendered.contains("showing 0 lines of 5"), "{rendered}");
+        assert!(!rendered.contains("10-9"), "{rendered}");
+    }
 }
