@@ -408,14 +408,31 @@ impl CheckpointCursor {
     /// Restore a cursor previously written by `save`. Missing files are a
     /// fresh start (`Ok` with zero), but malformed/corrupt files are an error
     /// so data loss is not silently masked (fail closed).
+    /// Maximum number of bytes accepted when loading a checkpoint cursor file.
+    pub const MAX_CURSOR_BYTES: u64 = 64 * 1024;
+
     pub fn try_load(path: impl AsRef<std::path::Path>) -> std::result::Result<Self, String> {
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
+        use std::io::Read as _;
+
+        let file = match std::fs::File::open(path) {
+            Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Self::new());
             }
             Err(error) => return Err(format!("cannot read checkpoint cursor: {error}")),
         };
+        let mut bytes = Vec::new();
+        file.take(Self::MAX_CURSOR_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| format!("cannot read checkpoint cursor: {error}"))?;
+        if bytes.len() as u64 > Self::MAX_CURSOR_BYTES {
+            return Err(format!(
+                "checkpoint cursor exceeds {}-byte limit",
+                Self::MAX_CURSOR_BYTES
+            ));
+        }
+        let text = String::from_utf8(bytes)
+            .map_err(|error| format!("checkpoint cursor is not valid UTF-8: {error}"))?;
         let value: serde_json::Value = serde_json::from_str(&text)
             .map_err(|error| format!("invalid checkpoint cursor JSON: {error}"))?;
         let written = value
@@ -445,4 +462,29 @@ pub async fn provide(ctx: &crate::Context) -> Result<(SessionStore, SessionProje
     ctx.provide("sessionProjections", projections.clone())
         .await?;
     Ok((sessions, projections))
+}
+
+#[cfg(test)]
+mod checkpoint_cursor_hardening_tests {
+    use super::*;
+
+    #[test]
+    fn checkpoint_cursor_try_load_rejects_oversized_file() {
+        let dir =
+            std::env::temp_dir().join(format!("cordis-cursor-oversized-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("cursor.json");
+        let oversized = " ".repeat((CheckpointCursor::MAX_CURSOR_BYTES + 1) as usize);
+        std::fs::write(&path, oversized).unwrap();
+
+        let err = CheckpointCursor::try_load(&path)
+            .err()
+            .expect("oversized cursor must fail");
+        assert!(
+            err.contains("limit"),
+            "expected size limit error, got: {err}"
+        );
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+    }
 }

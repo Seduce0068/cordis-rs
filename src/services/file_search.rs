@@ -197,10 +197,19 @@ fn index_dir(
         let name = entry.file_name();
         let name = name.to_string_lossy();
         let path = entry.path();
-        if entry.file_type().map(|ft| ft.is_symlink()).unwrap_or(false) {
+        let file_type = match entry.file_type() {
+            Ok(ft) => ft,
+            Err(error) => {
+                status
+                    .io_errors
+                    .push((path.to_string_lossy().to_string(), error.to_string()));
+                continue;
+            }
+        };
+        if file_type.is_symlink() {
             continue;
         }
-        let is_dir = path.is_dir();
+        let is_dir = file_type.is_dir();
         if is_dir && excluded.contains(name.as_ref()) {
             continue;
         }
@@ -221,4 +230,43 @@ pub async fn provide(ctx: &crate::Context) -> Result<WorkspaceFileSearch> {
     let search = WorkspaceFileSearch::new(".", FileSearchConfig::default())?;
     ctx.provide("fileSearch", search.clone()).await?;
     Ok(search)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn index_dir_skips_symlinks_and_indexes_regular_entries() {
+        let base = std::env::temp_dir().join(format!("cordis-file-search-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("workspace");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
+        std::fs::write(outside.join("secret.txt"), "secret").unwrap();
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(outside.join("secret.txt"), root.join("link_file.txt"))
+                .unwrap();
+            std::os::unix::fs::symlink(&outside, root.join("link_dir")).unwrap();
+        }
+
+        let search = WorkspaceFileSearch::new(&root, FileSearchConfig::default()).unwrap();
+        let results: Vec<String> = search
+            .search("")
+            .into_iter()
+            .map(|candidate| candidate.path)
+            .collect();
+
+        assert!(results.contains(&"src".to_string()));
+        assert!(results.contains(&"src/main.rs".to_string()));
+        assert!(!results.iter().any(|path| path.contains("link_file")));
+        assert!(!results.iter().any(|path| path.contains("link_dir")));
+        assert!(!results.iter().any(|path| path.contains("secret.txt")));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

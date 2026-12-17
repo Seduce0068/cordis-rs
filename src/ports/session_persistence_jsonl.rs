@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
@@ -157,23 +157,92 @@ impl JsonlSessionHandle {
         })
     }
 
-    pub fn read(&self) -> std::result::Result<Vec<PersistedEvent>, PersistenceError> {
-        self.check_not_poisoned()?;
-        let file =
-            File::open(&self.path).map_err(|_| PersistenceError::NotFound(self.id.clone()))?;
-        let mut events = Vec::new();
-        for (index, line) in BufReader::new(file).lines().enumerate() {
-            let line = line.map_err(|error| PersistenceError::Corrupt {
-                path: self.path.to_string_lossy().to_string(),
-                reason: error.to_string(),
-            })?;
-            if line.trim().is_empty() {
-                continue; // tolerate a trailing blank line
+    /// Maximum bytes allowed for a single JSONL record line.
+    pub const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
+    /// Maximum total bytes read from a single JSONL session file.
+    pub const MAX_TOTAL_BYTES: usize = 64 * 1024 * 1024;
+
+    fn open_for_read(&self) -> std::result::Result<File, PersistenceError> {
+        File::open(&self.path).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                PersistenceError::NotFound(self.id.clone())
+            } else {
+                PersistenceError::Corrupt {
+                    path: self.path.to_string_lossy().to_string(),
+                    reason: error.to_string(),
+                }
             }
-            events.push(self.decode_line(&line, index)?);
+        })
+    }
+
+    pub fn read(&self) -> std::result::Result<Vec<PersistedEvent>, PersistenceError> {
+        self.read_with_limits(Self::MAX_LINE_BYTES, Self::MAX_TOTAL_BYTES)
+    }
+
+    fn read_with_limits(
+        &self,
+        max_line_bytes: usize,
+        max_total_bytes: usize,
+    ) -> std::result::Result<Vec<PersistedEvent>, PersistenceError> {
+        self.check_not_poisoned()?;
+        let file = self.open_for_read()?;
+        let mut reader = BufReader::new(file);
+        let mut events = Vec::new();
+        let mut total_bytes = 0usize;
+        let mut index = 0usize;
+        while let Some(line) = read_bounded_line(
+            &mut reader,
+            max_line_bytes,
+            max_total_bytes,
+            &mut total_bytes,
+        )
+        .map_err(|reason| PersistenceError::Corrupt {
+            path: self.path.to_string_lossy().to_string(),
+            reason,
+        })? {
+            if !line.trim().is_empty() {
+                events.push(self.decode_line(&line, index)?);
+            }
+            index += 1;
         }
         Ok(events)
     }
+}
+
+/// Read one UTF-8 line from `reader` without allowing an unbounded line or file
+/// to exhaust memory. Returns `Ok(None)` at EOF.
+fn read_bounded_line<R: BufRead>(
+    reader: &mut R,
+    max_line_bytes: usize,
+    max_total_bytes: usize,
+    total_bytes: &mut usize,
+) -> std::result::Result<Option<String>, String> {
+    let remaining_total = max_total_bytes.saturating_sub(*total_bytes);
+    let cap = max_line_bytes.min(remaining_total);
+    let mut buf = Vec::new();
+    let n = reader
+        .take((cap as u64).saturating_add(1))
+        .read_until(b'\n', &mut buf)
+        .map_err(|error| error.to_string())?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if n > max_line_bytes {
+        return Err(format!("line exceeds {max_line_bytes}-byte limit"));
+    }
+    if total_bytes.saturating_add(n) > max_total_bytes {
+        return Err(format!("session log exceeds {max_total_bytes}-byte limit"));
+    }
+    *total_bytes += n;
+    if buf.last() == Some(&b'\n') {
+        buf.pop();
+        if buf.last() == Some(&b'\r') {
+            buf.pop();
+        }
+    }
+    String::from_utf8(buf)
+        .map(Some)
+        .map_err(|error| format!("invalid UTF-8: {error}"))
 }
 
 /// Result of a recovery replay: valid events plus the 1-based line where a
@@ -191,28 +260,51 @@ impl JsonlSessionHandle {
     /// failing. The truncation point is always reported so callers cannot
     /// silently continue with an incomplete log. This never modifies the file.
     pub fn read_recovered(&self) -> std::result::Result<RecoveryReport, PersistenceError> {
+        self.read_recovered_with_limits(Self::MAX_LINE_BYTES, Self::MAX_TOTAL_BYTES)
+    }
+
+    fn read_recovered_with_limits(
+        &self,
+        max_line_bytes: usize,
+        max_total_bytes: usize,
+    ) -> std::result::Result<RecoveryReport, PersistenceError> {
         self.check_not_poisoned()?;
-        let file =
-            File::open(&self.path).map_err(|_| PersistenceError::NotFound(self.id.clone()))?;
+        let file = self.open_for_read()?;
+        let mut reader = BufReader::new(file);
         let mut events = Vec::new();
         let mut truncated_at_line = None;
         let mut reason = None;
-        for (index, line) in BufReader::new(file).lines().enumerate() {
-            let line = line.map_err(|error| PersistenceError::Corrupt {
-                path: self.path.to_string_lossy().to_string(),
-                reason: error.to_string(),
-            })?;
-            if line.trim().is_empty() {
-                continue; // tolerate a trailing blank line
-            }
-            match self.decode_line(&line, index) {
-                Ok(event) => events.push(event),
-                Err(error) => {
-                    // Stop here: anything after a torn or malformed write is
-                    // untrustworthy. Both the line and the reason are reported
-                    // so a host can decide whether to accept the recovery.
+        let mut total_bytes = 0usize;
+        let mut index = 0usize;
+        loop {
+            match read_bounded_line(
+                &mut reader,
+                max_line_bytes,
+                max_total_bytes,
+                &mut total_bytes,
+            ) {
+                Ok(None) => break,
+                Ok(Some(line)) => {
+                    if line.trim().is_empty() {
+                        index += 1;
+                        continue; // tolerate a trailing blank line
+                    }
+                    match self.decode_line(&line, index) {
+                        Ok(event) => events.push(event),
+                        Err(error) => {
+                            // Stop here: anything after a torn or malformed write is
+                            // untrustworthy. Both the line and the reason are reported
+                            // so a host can decide whether to accept the recovery.
+                            truncated_at_line = Some(index + 1);
+                            reason = Some(error.to_string());
+                            break;
+                        }
+                    }
+                    index += 1;
+                }
+                Err(err_reason) => {
                     truncated_at_line = Some(index + 1);
-                    reason = Some(error.to_string());
+                    reason = Some(err_reason);
                     break;
                 }
             }
@@ -437,4 +529,64 @@ pub async fn mount(ctx: &crate::Context, root: impl AsRef<Path>) -> Result<Jsonl
     }
     ctx.provide("sessionPersistence", store.clone()).await?;
     Ok(store)
+}
+
+#[cfg(test)]
+mod jsonl_hardening_tests {
+    use super::*;
+
+    #[test]
+    fn jsonl_read_rejects_oversized_line_and_recovery_truncates_cleanly() {
+        let dir = std::env::temp_dir().join(format!("cordis-jsonl-bounds-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("sess.jsonl");
+        let valid_line = r#"{"seq":1,"type":"note","data":{"ok":true}}"#;
+        let oversized_line = format!(r#"{{"seq":2,"type":"note","data":"{}"}}"#, "x".repeat(256));
+        std::fs::write(&path, format!("{valid_line}\n{oversized_line}\n")).unwrap();
+
+        let handle = JsonlSessionHandle {
+            id: "sess".to_string(),
+            path: path.clone(),
+            poisoned: Arc::new(AtomicBool::new(false)),
+        };
+
+        let err = handle.read_with_limits(128, 1024).unwrap_err();
+        assert!(
+            matches!(err, PersistenceError::Corrupt { ref reason, .. } if reason.contains("128-byte limit")),
+            "expected Corrupt size limit error, got: {err:?}"
+        );
+
+        let report = handle.read_recovered_with_limits(128, 1024).unwrap();
+        assert_eq!(report.events.len(), 1);
+        assert_eq!(report.truncated_at_line, Some(2));
+        assert!(
+            report
+                .reason
+                .as_deref()
+                .unwrap_or("")
+                .contains("128-byte limit")
+        );
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn jsonl_open_error_other_than_not_found_is_not_masked_as_not_found() {
+        let dir = std::env::temp_dir().join(format!("cordis-jsonl-isdir-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let handle = JsonlSessionHandle {
+            id: "dir-as-file".to_string(),
+            path: dir.clone(),
+            poisoned: Arc::new(AtomicBool::new(false)),
+        };
+        // On Unix, opening a directory succeeds and reading fails with EISDIR (Corrupt);
+        // either way it must never be reported as NotFound.
+        let err = handle.read().unwrap_err();
+        assert!(
+            matches!(err, PersistenceError::Corrupt { .. }),
+            "directory path must surface Corrupt, not NotFound: {err:?}"
+        );
+        let _ = std::fs::remove_dir(&dir);
+    }
 }
