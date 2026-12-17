@@ -49,6 +49,52 @@ impl ShellRequest {
 
 /// Truncate a stream to `limit` bytes without breaking UTF-8, appending a
 /// marker (included in the budget) so callers can see the output was cut.
+/// Drain a child stdio pipe to EOF while capping retained bytes when
+/// `max_output_bytes` is set. Excess bytes are still read and discarded so the
+/// child never blocks on a full OS pipe or receives SIGPIPE.
+async fn drain_pipe_bounded<R>(
+    mut pipe: R,
+    max_output_bytes: Option<usize>,
+) -> std::io::Result<Vec<u8>>
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    use tokio::io::AsyncReadExt;
+    // Keep up to `limit + 4` bytes so `truncate_output` can detect overflow
+    // (`len > limit`) without splitting a trailing multi-byte UTF-8 sequence.
+    let retain_cap = max_output_bytes.map(|limit| limit.saturating_add(4));
+    let mut retained = Vec::new();
+    let mut scratch = [0u8; 8192];
+    loop {
+        let read = pipe.read(&mut scratch).await?;
+        if read == 0 {
+            break;
+        }
+        match retain_cap {
+            None => retained.extend_from_slice(&scratch[..read]),
+            Some(cap) => {
+                if retained.len() < cap {
+                    let take = (cap - retained.len()).min(read);
+                    retained.extend_from_slice(&scratch[..take]);
+                }
+            }
+        }
+    }
+    Ok(retained)
+}
+
+async fn join_pipe_task(
+    task: Option<tokio::task::JoinHandle<std::io::Result<Vec<u8>>>>,
+    stream: &str,
+) -> std::result::Result<Vec<u8>, ShellError> {
+    let Some(task) = task else {
+        return Ok(Vec::new());
+    };
+    task.await
+        .map_err(|error| ShellError::Spawn(format!("{stream} reader task failed: {error}")))?
+        .map_err(|error| ShellError::Spawn(format!("{stream} read failed: {error}")))
+}
+
 fn truncate_output(text: &mut String, limit: Option<usize>) {
     let Some(limit) = limit else {
         return;
@@ -231,31 +277,27 @@ impl Shell {
         let mut child = command
             .spawn()
             .map_err(|error| ShellError::Spawn(error.to_string()))?;
-        // Take the pipes before waiting so `child` stays owned for kill().
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
+        // Drain stdout and stderr concurrently with `child.wait()` so a child
+        // producing more than the OS pipe buffer (~64 KiB on Linux) cannot
+        // deadlock waiting for the parent to read, and cap retained bytes
+        // during reading when `max_output_bytes` is set.
+        let max_bytes = request.max_output_bytes;
+        let stdout_task = child
+            .stdout
+            .take()
+            .map(|pipe| tokio::spawn(drain_pipe_bounded(pipe, max_bytes)));
+        let stderr_task = child
+            .stderr
+            .take()
+            .map(|pipe| tokio::spawn(drain_pipe_bounded(pipe, max_bytes)));
         match tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), child.wait()).await
         {
             Ok(Ok(status)) => {
-                // Process exited; drain the captured pipes without a deadline
-                // (the child is gone, so readers cannot block forever).
-                let mut out = Vec::new();
-                let mut err = Vec::new();
                 // Propagate a pipe read failure instead of returning a
                 // partially captured output as if it were complete (swarm
                 // review R4-ER07).
-                if let Some(mut pipe) = stdout {
-                    use tokio::io::AsyncReadExt;
-                    pipe.read_to_end(&mut out).await.map_err(|error| {
-                        ShellError::Spawn(format!("stdout read failed: {error}"))
-                    })?;
-                }
-                if let Some(mut pipe) = stderr {
-                    use tokio::io::AsyncReadExt;
-                    pipe.read_to_end(&mut err).await.map_err(|error| {
-                        ShellError::Spawn(format!("stderr read failed: {error}"))
-                    })?;
-                }
+                let out = join_pipe_task(stdout_task, "stdout").await?;
+                let err = join_pipe_task(stderr_task, "stderr").await?;
                 let mut stdout_text = String::from_utf8_lossy(&out).to_string();
                 let mut stderr_text = String::from_utf8_lossy(&err).to_string();
                 truncate_output(&mut stdout_text, request.max_output_bytes);
@@ -267,11 +309,25 @@ impl Shell {
                     success: status.success(),
                 })
             }
-            Ok(Err(error)) => Err(ShellError::Spawn(error.to_string())),
+            Ok(Err(error)) => {
+                if let Some(task) = stdout_task {
+                    task.abort();
+                }
+                if let Some(task) = stderr_task {
+                    task.abort();
+                }
+                Err(ShellError::Spawn(error.to_string()))
+            }
             Err(_elapsed) => {
                 // Fail closed: drop partial output, kill then reap the child.
                 let kill_result = child.kill().await;
                 let wait_result = child.wait().await;
+                if let Some(task) = stdout_task {
+                    task.abort();
+                }
+                if let Some(task) = stderr_task {
+                    task.abort();
+                }
                 let mut cleanup = Vec::new();
                 if let Err(error) = kill_result {
                     cleanup.push(format!("kill: {error}"));
