@@ -111,6 +111,11 @@ fn handler(fs: FileSystem) -> ToolHandler {
                 "str_replace" => {
                     let old = arg(&args, "old_str")?;
                     let new = arg(&args, "new_str")?;
+                    if old.is_empty() {
+                        return Err(ToolError::InvalidArgs(
+                            "old_str must not be empty".to_string(),
+                        ));
+                    }
                     let text = fs
                         .read_text(path)
                         .map_err(|e| ToolError::Execution(e.to_string()))?;
@@ -209,4 +214,47 @@ pub async fn mount(ctx: &Context) -> Result<ToolRegistry> {
     })
     .await?;
     Ok((*tools).clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core_services::{ToolExecContext, provide_fs, provide_tools};
+
+    #[tokio::test]
+    async fn str_replace_rejects_empty_old_str() {
+        let base =
+            std::env::temp_dir().join(format!("cordis-str-replace-empty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let target = base.join("empty.txt");
+        std::fs::write(&target, "").unwrap();
+        let target_str = target.to_string_lossy().to_string();
+
+        let ctx = Context::root("str-replace-empty-test");
+        let (tools, _tools_disposer) = provide_tools(&ctx).await.unwrap();
+        provide_fs(&ctx).await.unwrap();
+        mount(&ctx).await.unwrap();
+
+        let err = tools
+            .invoke(
+                "str_replace_editor",
+                serde_json::json!({
+                    "command": "str_replace",
+                    "path": target_str,
+                    "old_str": "",
+                    "new_str": "injected"
+                }),
+                ToolExecContext::agent("test"),
+            )
+            .await
+            .expect_err("empty old_str must be rejected");
+        assert!(
+            matches!(err, ToolError::InvalidArgs(ref msg) if msg.contains("old_str must not be empty")),
+            "unexpected error: {err:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
