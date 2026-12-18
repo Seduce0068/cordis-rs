@@ -58,7 +58,7 @@ gitleaks detect --no-banner --redact
 # run the same check here when the binary is available. `set -e` above makes a
 # non-zero exit fail closed.
 if command -v betterleaks >/dev/null 2>&1; then
-  betterleaks git --no-banner .
+  betterleaks git --no-banner --redact .
 fi
 
 echo "no secrets found"
