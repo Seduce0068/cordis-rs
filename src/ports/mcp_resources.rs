@@ -169,6 +169,11 @@ impl McpResourceRegistry {
         drop(guard);
         // Scheme allowlist is a local hardening extension (upstream has none).
         if let Some(uri) = params.get("uri").and_then(|value| value.as_str()) {
+            if uri.is_empty() || uri.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
+                return Err(ToolError::InvalidArgs(format!(
+                    "URI contains invalid characters for server '{server}'"
+                )));
+            }
             let uri_lower = uri.to_ascii_lowercase();
             let allowed = if entry.allowed_schemes.is_empty() {
                 // Safe default set when no allowlist is configured (fail-closed
@@ -177,8 +182,9 @@ impl McpResourceRegistry {
             } else {
                 entry.allowed_schemes.iter().any(|scheme| {
                     let s = scheme.to_ascii_lowercase();
-                    uri_lower.starts_with(&format!("{s}://"))
-                        || uri_lower.starts_with(&format!("{s}:"))
+                    !s.is_empty()
+                        && (uri_lower.starts_with(&format!("{s}://"))
+                            || uri_lower.starts_with(&format!("{s}:")))
                 })
             };
             if !allowed {

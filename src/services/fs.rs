@@ -246,8 +246,25 @@ impl FileSystem {
         // early stop; tracked separately (swarm review R17-PN09).
         use std::io::BufRead;
         let resolved = self.resolve(path)?;
+        let pre_meta =
+            std::fs::metadata(&resolved).map_err(|error| Error::Other(error.to_string()))?;
+        if !pre_meta.is_file() {
+            return Err(Error::Other(format!(
+                "cannot read non-regular file: {}",
+                resolved.display()
+            )));
+        }
         let file =
             std::fs::File::open(&resolved).map_err(|error| Error::Other(error.to_string()))?;
+        let meta = file
+            .metadata()
+            .map_err(|error| Error::Other(error.to_string()))?;
+        if !meta.is_file() {
+            return Err(Error::Other(format!(
+                "cannot read non-regular file: {}",
+                resolved.display()
+            )));
+        }
         let reader = std::io::BufReader::new(file);
         let mut total_lines = 0usize;
         let start = offset - 1;
@@ -505,6 +522,9 @@ mod tests {
         let fs = FileSystem::scoped(&dir);
         let dir_err = fs.read_text("subdir").unwrap_err().to_string();
         assert!(dir_err.contains("non-regular file"), "{dir_err}");
+
+        let win_dir_err = fs.read_window("subdir", 1, 10, 80).unwrap_err().to_string();
+        assert!(win_dir_err.contains("non-regular file"), "{win_dir_err}");
 
         let size_err = fs.read_text("big.txt").unwrap_err().to_string();
         assert!(size_err.contains("maximum read size"), "{size_err}");
