@@ -4956,6 +4956,8 @@ fn deepseek_base_url_validation_blocks_credential_exfiltration() {
         "https://evil.com",
         "https://api.deepseek.com@evil.com",
         "https://api.deepseek.com.evil.com",
+        "https://api.deepseek.com\r\nX-Injected: 1",
+        " https://api.deepseek.com",
     ] {
         let config = DeepSeekConfig {
             base_url: base.to_string(),
@@ -4970,6 +4972,33 @@ fn deepseek_base_url_validation_blocks_credential_exfiltration() {
             futures::executor::block_on(async { handler(request.clone()).collect().await });
         assert!(chunks.iter().any(|c| matches!(c, StreamChunk::Error(_))));
         assert!(transport.requests().is_empty(), "no request to {base}");
+    }
+
+    // Empty, whitespace, or CRLF-injected API keys are rejected before transport dispatch.
+    for bad_key in [
+        "",
+        "   ",
+        "sk-test\r\nX-Injected: 1",
+        "sk-test\n",
+        "sk test",
+    ] {
+        let transport = FakeTransport::new();
+        transport.push_response(HttpResponse::ok("should not be used"));
+        let handler = handler_with_transport(
+            &DeepSeekConfig::default(),
+            bad_key,
+            std::sync::Arc::new(transport.clone()),
+        );
+        let chunks: Vec<_> =
+            futures::executor::block_on(async { handler(request.clone()).collect().await });
+        assert!(
+            chunks.iter().any(|c| matches!(c, StreamChunk::Error(_))),
+            "must reject bad api_key {bad_key:?}"
+        );
+        assert!(
+            transport.requests().is_empty(),
+            "no request for bad api_key {bad_key:?}"
+        );
     }
 }
 

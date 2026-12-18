@@ -414,6 +414,20 @@ impl CheckpointCursor {
     pub fn try_load(path: impl AsRef<std::path::Path>) -> std::result::Result<Self, String> {
         use std::io::Read as _;
 
+        let path = path.as_ref();
+        let meta = match std::fs::symlink_metadata(path) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Self::new());
+            }
+            Err(error) => return Err(format!("cannot read checkpoint cursor: {error}")),
+        };
+        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+            return Err(
+                "checkpoint cursor must be a regular file (symlinks and special files are rejected)"
+                    .to_string(),
+            );
+        }
         let file = match std::fs::File::open(path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -421,6 +435,12 @@ impl CheckpointCursor {
             }
             Err(error) => return Err(format!("cannot read checkpoint cursor: {error}")),
         };
+        let opened_meta = file
+            .metadata()
+            .map_err(|error| format!("cannot stat checkpoint cursor: {error}"))?;
+        if !opened_meta.file_type().is_file() {
+            return Err("checkpoint cursor must be a regular file".to_string());
+        }
         let mut bytes = Vec::new();
         file.take(Self::MAX_CURSOR_BYTES + 1)
             .read_to_end(&mut bytes)
@@ -484,6 +504,32 @@ mod checkpoint_cursor_hardening_tests {
             err.contains("limit"),
             "expected size limit error, got: {err}"
         );
+        // Non-regular targets (directories and symlinks) must fail closed.
+        let dir_err = CheckpointCursor::try_load(&dir)
+            .err()
+            .expect("directory cursor must fail");
+        assert!(
+            dir_err.contains("regular file"),
+            "expected regular file error for directory, got: {dir_err}"
+        );
+        #[cfg(unix)]
+        {
+            let target = dir.join("real-cursor.json");
+            let link = dir.join("link-cursor.json");
+            std::fs::write(&target, r#"{"written":1}"#).unwrap();
+            let _ = std::fs::remove_file(&link);
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            let sym_err = CheckpointCursor::try_load(&link)
+                .err()
+                .expect("symlink cursor must fail");
+            assert!(
+                sym_err.contains("regular file"),
+                "expected regular file error for symlink, got: {sym_err}"
+            );
+            let _ = std::fs::remove_file(&link);
+            let _ = std::fs::remove_file(&target);
+        }
+
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir(&dir);
     }
