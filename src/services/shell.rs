@@ -103,7 +103,15 @@ fn truncate_output(text: &mut String, limit: Option<usize>) {
     if text.len() <= limit {
         return;
     }
-    let budget = limit.saturating_sub(MARKER.len());
+    if limit < MARKER.len() {
+        let mut cut = limit.min(text.len());
+        while cut > 0 && !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        text.truncate(cut);
+        return;
+    }
+    let budget = limit - MARKER.len();
     let mut cut = budget.min(text.len());
     while cut > 0 && !text.is_char_boundary(cut) {
         cut -= 1;
@@ -352,4 +360,76 @@ pub async fn provide(ctx: &crate::Context) -> Result<Shell> {
     let shell = Shell::new();
     ctx.provide("shell", shell.clone()).await?;
     Ok(shell)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::truncate_output;
+
+    #[test]
+    fn truncate_output_none_and_within_limit_are_unchanged() {
+        let mut s = "hello".to_string();
+        truncate_output(&mut s, None);
+        assert_eq!(s, "hello");
+
+        truncate_output(&mut s, Some(5));
+        assert_eq!(s, "hello");
+
+        let mut empty = String::new();
+        truncate_output(&mut empty, Some(0));
+        assert_eq!(empty, "");
+    }
+
+    #[test]
+    fn truncate_output_strictly_respects_limits_smaller_than_marker() {
+        const MARKER_LEN: usize = "…[truncated]".len();
+        assert_eq!(MARKER_LEN, 14);
+
+        for limit in 0..MARKER_LEN {
+            let mut ascii = "abcdefghijklmnopqrstuvwxyz".to_string();
+            truncate_output(&mut ascii, Some(limit));
+            assert!(
+                ascii.len() <= limit,
+                "ascii len {} exceeded limit {limit}",
+                ascii.len()
+            );
+            assert_eq!(ascii, &"abcdefghijklmnopqrstuvwxyz"[..limit]);
+
+            let mut jp = "あいうえおかきくけこ".to_string();
+            truncate_output(&mut jp, Some(limit));
+            assert!(
+                jp.len() <= limit,
+                "utf8 len {} exceeded limit {limit}",
+                jp.len()
+            );
+            assert_eq!(jp.len() % 3, 0);
+
+            let mut emoji = "🚀🔥🎉🌟".to_string();
+            truncate_output(&mut emoji, Some(limit));
+            assert!(
+                emoji.len() <= limit,
+                "emoji len {} exceeded limit {limit}",
+                emoji.len()
+            );
+            assert_eq!(emoji.len() % 4, 0);
+        }
+    }
+
+    #[test]
+    fn truncate_output_appends_marker_when_limit_fits_marker() {
+        let mut exact = "abcdefghijklmnopqrstuvwxyz".to_string();
+        truncate_output(&mut exact, Some(14));
+        assert_eq!(exact, "…[truncated]");
+        assert_eq!(exact.len(), 14);
+
+        let mut jp_exact = "あいうえおかきく".to_string();
+        truncate_output(&mut jp_exact, Some(17));
+        assert_eq!(jp_exact, "あ…[truncated]");
+        assert_eq!(jp_exact.len(), 17);
+
+        let mut jp_backoff = "あいうえおかきく".to_string();
+        truncate_output(&mut jp_backoff, Some(16));
+        assert_eq!(jp_backoff, "…[truncated]");
+        assert!(jp_backoff.len() <= 16);
+    }
 }
