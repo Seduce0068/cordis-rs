@@ -27,7 +27,7 @@ enum DriveAction {
     Noop,
     Blocked {
         goal_id: String,
-        round: u32,
+        rounds_started: u32,
     },
     Queue {
         goal_id: String,
@@ -112,17 +112,21 @@ impl GoalRoundDriver {
                 state.competing = false;
                 DriveAction::Noop
             } else {
-                let round = state.rounds.get(&goal_id).copied().unwrap_or(0) + 1;
-                if round > goal.max_rounds {
+                let current_rounds = state.rounds.get(&goal_id).copied().unwrap_or(0);
+                if current_rounds >= goal.max_rounds {
                     state.blocked.insert(goal_id.clone());
                     state.attempt = None;
-                    DriveAction::Blocked { goal_id, round }
+                    DriveAction::Blocked {
+                        goal_id,
+                        rounds_started: current_rounds,
+                    }
                 } else if let Some(attempt) = &state.attempt
                     && attempt.goal_revision != goal.revision
                 {
                     state.attempt = None;
                     DriveAction::Noop
                 } else {
+                    let round = current_rounds + 1;
                     state.attempt = Some(RoundAttempt {
                         goal_revision: goal.revision,
                     });
@@ -141,14 +145,17 @@ impl GoalRoundDriver {
         // note_competing() cannot deadlock (swarm review R11-LC01).
         match action {
             DriveAction::Noop => Ok(DriveOutcome::Noop),
-            DriveAction::Blocked { goal_id, round } => {
+            DriveAction::Blocked {
+                goal_id,
+                rounds_started,
+            } => {
                 if let Some(session) = sessions.get(&agent.session_id) {
                     session.append(
                         "goal/change",
                         serde_json::json!({
                             "kind": "goal/change", "version": 1, "operation": "block",
                             "goal": {
-                                "id": goal_id, "revision": goal.revision + 1,
+                                "id": goal_id, "revision": goal.revision.saturating_add(1),
                                 "objective": goal.objective, "phase": "blocked",
                                 "maxGoalRounds": goal.max_rounds,
                                 "blockedReason": {
@@ -156,7 +163,7 @@ impl GoalRoundDriver {
                                     "message": format!("round limit {} reached", goal.max_rounds)
                                 }
                             },
-                            "roundsStarted": round - 1, "createdAt": 0, "updatedAt": 0
+                            "roundsStarted": rounds_started, "createdAt": 0, "updatedAt": 0
                         }),
                     );
                 }

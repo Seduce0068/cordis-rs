@@ -113,9 +113,9 @@ fn list_session_handler(
 
             // Reject an unknown workspace rather than silently returning an
             // empty session list (swarm review R3-AP02).
-            let allowed: Option<Vec<String>> = match workspace_id.as_deref() {
+            let allowed: Option<std::collections::HashSet<String>> = match workspace_id.as_deref() {
                 Some(id) => match workspaces.get(id) {
-                    Some(_) => Some(workspaces.sessions_in(id)),
+                    Some(_) => Some(workspaces.sessions_in(id).into_iter().collect()),
                     None => {
                         return Err(ToolError::InvalidArgs(format!("workspace not found: {id}")));
                     }

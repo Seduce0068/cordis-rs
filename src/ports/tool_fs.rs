@@ -164,7 +164,9 @@ fn render_read(path: &str, window: &crate::services::fs::ReadWindow) -> String {
         output.push_str(&format!(
             "\n(showing lines {}-{} of {})",
             window.start_line,
-            window.start_line + window.lines_returned - 1,
+            window
+                .start_line
+                .saturating_add(window.lines_returned.saturating_sub(1)),
             window.total_lines
         ));
     }
@@ -356,5 +358,24 @@ mod tests {
         );
         assert!(rendered.contains("showing 0 lines of 5"), "{rendered}");
         assert!(!rendered.contains("10-9"), "{rendered}");
+
+        // Guard against usize overflow when start_line is near usize::MAX.
+        let saturated = render_read(
+            "huge.txt",
+            &ReadWindow {
+                content: "a\nb".to_string(),
+                total_lines: 10,
+                start_line: usize::MAX,
+                lines_returned: 2,
+            },
+        );
+        assert!(
+            saturated.contains(&format!(
+                "showing lines {}-{} of 10",
+                usize::MAX,
+                usize::MAX
+            )),
+            "{saturated}"
+        );
     }
 }
