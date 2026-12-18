@@ -254,7 +254,10 @@ impl AgentLoop {
                         .iter()
                         .take_while(|message| message.role == "system")
                         .count();
-                    let tail_start = messages.len().saturating_sub(result.retain_tail);
+                    let tail_start = messages
+                        .len()
+                        .saturating_sub(result.retain_tail)
+                        .max(system_count);
                     let mut compacted: Vec<ChatMessage> = messages[..system_count].to_vec();
                     compacted.push(replacement);
                     compacted.extend_from_slice(&messages[tail_start..]);

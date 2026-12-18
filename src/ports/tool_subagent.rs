@@ -44,10 +44,16 @@ fn handler(subagents: SubagentRegistry, config: ToolSubagentConfig) -> ToolHandl
                     "prompt must not be empty".to_string(),
                 ));
             }
-            let depth = args
-                .get("depth")
-                .and_then(|value| value.as_u64())
-                .unwrap_or(1) as usize;
+            let depth = match args.get("depth") {
+                None => 1,
+                Some(value) => {
+                    let raw = value.as_u64().ok_or_else(|| {
+                        ToolError::InvalidArgs("depth must be a non-negative integer".to_string())
+                    })?;
+                    usize::try_from(raw)
+                        .map_err(|_| ToolError::InvalidArgs("depth is out of range".to_string()))?
+                }
+            };
             let result = subagents
                 .delegate(
                     &config.provider,

@@ -1489,6 +1489,138 @@ entries:
     assert_eq!(report.warnings.len(), 1, "warnings: {:?}", report.warnings);
     assert_eq!(report.warnings[0].entry, "a");
     assert_eq!(report.warnings[0].key, "config:undeclared config key: typo");
+
+    // Regression: with_llm_total_timeout must not panic on Instant overflow (Duration::MAX).
+    {
+        use cordis_rs::core_services::{ChatMessage, LlmRequest, StreamChunk};
+        use cordis_rs::plugin_ports::with_llm_total_timeout;
+        use futures::StreamExt;
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let inner = Arc::new(|_req: LlmRequest| {
+            Box::pin(futures::stream::iter(vec![
+                StreamChunk::Text("ok".to_string()),
+                StreamChunk::Done,
+            ])) as std::pin::Pin<Box<dyn futures::Stream<Item = StreamChunk> + Send>>
+        });
+        let wrapped = with_llm_total_timeout(inner, Duration::MAX);
+        let req = LlmRequest {
+            model: "m".to_string(),
+            messages: vec![ChatMessage::user("hi")],
+        };
+        let chunks: Vec<StreamChunk> = wrapped(req).collect().await;
+        assert_eq!(
+            chunks,
+            vec![StreamChunk::Text("ok".to_string()), StreamChunk::Done]
+        );
+    }
+
+    // Regression: tool_subagent must reject invalid/negative explicit depth instead of falling back.
+    {
+        use cordis_rs::core_services::{ToolError, ToolExecContext, provide_tools};
+        use cordis_rs::plugin_ports::{ToolSubagentConfig, mount_tool_subagent};
+
+        let sub_ctx = Context::root("subagent-depth-validation");
+        let (tools, _pipeline) = provide_tools(&sub_ctx).await.unwrap();
+        let _ = mount_tool_subagent(&sub_ctx, ToolSubagentConfig::default())
+            .await
+            .unwrap();
+        let exec = ToolExecContext {
+            agent: None,
+            session: None,
+            signal_cancelled: false,
+            cancel_flag: None,
+        };
+        let err = tools
+            .invoke(
+                "subagent",
+                serde_json::json!({ "prompt": "hi", "depth": -1 }),
+                exec.clone(),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ToolError::InvalidArgs(_)));
+        let err = tools
+            .invoke(
+                "subagent",
+                serde_json::json!({ "prompt": "hi", "depth": "deep" }),
+                exec,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ToolError::InvalidArgs(_)));
+    }
+
+    // Regression: AgentLoop compaction must not duplicate system messages when retain_tail >= non-system count.
+    {
+        use cordis_rs::core_services::{
+            AgentLoop, CompactionConfig, CompactionEngine, LlmProvider, LlmRequest, LlmResponse,
+            PromptSection, StreamChunk, TokenMeter, ToolOutput, provide_llm, provide_sessions,
+            provide_system_prompt, provide_tools,
+        };
+        use std::sync::{Arc, Mutex};
+
+        let loop_ctx = Context::root("agent-loop-compaction-no-dup-system");
+        let llm = provide_llm(&loop_ctx).await.unwrap();
+        let (tools, pipeline) = provide_tools(&loop_ctx).await.unwrap();
+        pipeline.allow_unapproved();
+        let prompt_reg = provide_system_prompt(&loop_ctx).await.unwrap();
+        let _ = prompt_reg
+            .section(PromptSection::new("sys", 0, "SYSTEM_RULE"))
+            .unwrap();
+        let seen_requests: Arc<Mutex<Vec<LlmRequest>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen_clone = seen_requests.clone();
+        let step_counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let _llm_disp = llm.register(LlmProvider::new(
+            "m",
+            "m",
+            Arc::new(move |req: LlmRequest| {
+                seen_clone.lock().unwrap().push(req);
+                let n = step_counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let text = if n == 0 { "CALL_TOOL" } else { "DONE" };
+                Box::pin(futures::stream::iter(vec![
+                    StreamChunk::Text(text.to_string()),
+                    StreamChunk::Done,
+                ]))
+            }),
+        ));
+        let _tool_disp = tools.register(cordis_rs::core_services::ToolDefinition::new(
+            "echo",
+            "echo",
+            Arc::new(|_args, _exec| Box::pin(async { Ok(ToolOutput::text("ok")) })),
+        ));
+        let (sessions, _proj) = provide_sessions(&loop_ctx).await.unwrap();
+        let session = sessions
+            .create(Some("s-compact".to_string()), None)
+            .unwrap();
+        let compaction =
+            CompactionEngine::new(CompactionConfig::default(), TokenMeter::new(1)).unwrap();
+        let agent = AgentLoop::new(llm, tools)
+            .with_model("m")
+            .with_pipeline(pipeline)
+            .with_system_prompt(prompt_reg)
+            .with_session(session)
+            .with_compaction(compaction)
+            .with_call_parser(Arc::new(|text| {
+                if text == "CALL_TOOL" {
+                    vec![cordis_rs::core_services::ToolCall::new(
+                        "echo",
+                        serde_json::json!({}),
+                    )]
+                } else {
+                    Vec::new()
+                }
+            }));
+        let run = agent.run("hello world").await.unwrap();
+        let _: &LlmResponse = &run.steps[0].response;
+        let reqs = seen_requests.lock().unwrap();
+        assert!(reqs.len() >= 2);
+        for req in reqs.iter() {
+            let sys_count = req.messages.iter().filter(|m| m.role == "system").count();
+            assert_eq!(sys_count, 1, "system prompt duplicated: {:?}", req.messages);
+        }
+    }
 }
 
 #[test]
@@ -1517,6 +1649,43 @@ fn validate_with_warnings_reports_nested_undeclared_keys() {
 
     let (_validated, warnings) = validate_with_warnings(&schema, &raw).unwrap();
     assert_eq!(warnings, vec!["undeclared config key: typo"]);
+
+    // Regression: SystemPrompt::interpolate must be single-pass (no double-interpolation).
+    {
+        use cordis_rs::core_services::{AssembleContext, PromptSection, SystemPrompt};
+        use std::collections::BTreeMap;
+
+        let sp = SystemPrompt::new();
+        let _ = sp
+            .section(PromptSection::new("s", 0, "A={{a}} B={{b}} U={{unknown}}"))
+            .unwrap();
+        let mut variables = BTreeMap::new();
+        variables.insert("a".to_string(), "{{b}}".to_string());
+        variables.insert("b".to_string(), "SECRET".to_string());
+        let out = sp.assemble(&AssembleContext { variables }).unwrap();
+        assert_eq!(out.text, "A={{b}} B=SECRET U={{unknown}}");
+    }
+
+    // Regression: EventLogReporter VecDeque ring buffer preserves newest max_events and dropped count.
+    {
+        use cordis_rs::core_services::{EventLogOptions, EventLogReporter};
+        use std::collections::HashMap;
+
+        let reporter = EventLogReporter::new(
+            "ring",
+            EventLogOptions {
+                max_events: 3,
+                batch_size: 2,
+            },
+        );
+        for i in 1..=5 {
+            reporter.record(format!("ev{i}"), HashMap::new()).unwrap();
+        }
+        assert_eq!(reporter.dropped(), 2);
+        let names: Vec<String> = reporter.events().into_iter().map(|e| e.name).collect();
+        assert_eq!(names, vec!["ev3", "ev4", "ev5"]);
+        assert_eq!(reporter.events_with_timestamps().len(), 3);
+    }
 }
 
 #[test]
