@@ -36,6 +36,12 @@ fn register_file(
     let Ok(file) = std::fs::File::open(&path) else {
         return Ok(None);
     };
+    let Ok(opened_meta) = file.metadata() else {
+        return Ok(None);
+    };
+    if !opened_meta.file_type().is_file() {
+        return Ok(None);
+    }
     let mut bytes = Vec::new();
     if file
         .take(MAX_INSTRUCTION_BYTES)
@@ -99,6 +105,14 @@ mod tests {
                 register_file(&prompt, &base, "GEMINI.md", 110).unwrap(),
                 None
             );
+            let fifo_status = std::process::Command::new("mkfifo")
+                .arg(base.join("PIPE.md"))
+                .status();
+            assert!(
+                fifo_status.is_ok_and(|s| s.success()),
+                "mkfifo should succeed on unix"
+            );
+            assert_eq!(register_file(&prompt, &base, "PIPE.md", 120).unwrap(), None);
         }
 
         let _ = std::fs::remove_dir_all(&base);

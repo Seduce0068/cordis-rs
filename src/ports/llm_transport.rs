@@ -69,6 +69,64 @@ pub trait LlmTransport: Send + Sync {
 /// Build a `StreamHandler` from a transport seam. The transport decides how to
 /// reach the endpoint; this helper only converts failures to `StreamChunk::Error`
 /// so existing `RetryPolicy`-based decorators can inspect HTTP codes.
+fn is_valid_header_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(
+                    byte,
+                    b'!' | b'#'
+                        | b'$'
+                        | b'%'
+                        | b'&'
+                        | b'\''
+                        | b'*'
+                        | b'+'
+                        | b'-'
+                        | b'.'
+                        | b'^'
+                        | b'_'
+                        | b'`'
+                        | b'|'
+                        | b'~'
+                )
+        })
+}
+
+fn validate_outbound_request(
+    endpoint: &str,
+    extra_headers: &[(String, String)],
+) -> Result<(), String> {
+    if endpoint.is_empty()
+        || endpoint
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace())
+    {
+        return Err(
+            "invalid LLM transport endpoint: empty, whitespace, or control characters".to_string(),
+        );
+    }
+    let parsed = url::Url::parse(endpoint)
+        .map_err(|error| format!("invalid LLM transport endpoint URL: {error}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return Err(format!(
+            "invalid LLM transport endpoint scheme or host: {}",
+            parsed.scheme()
+        ));
+    }
+    for (name, value) in extra_headers {
+        if !is_valid_header_name(name) {
+            return Err(format!("invalid HTTP header name: {name:?}"));
+        }
+        if value.chars().any(char::is_control) {
+            return Err(format!(
+                "invalid HTTP header value for {name}: control characters are not allowed"
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub fn handler_from_transport(
     transport: Arc<dyn LlmTransport>,
     endpoint: impl Into<String>,
@@ -91,6 +149,9 @@ pub fn handler_from_transport(
                 .collect::<Vec<_>>()
         );
         Box::pin(futures::stream::once(async move {
+            if let Err(error) = validate_outbound_request(&endpoint, &extra_headers) {
+                return crate::services::llm::StreamChunk::Error(error);
+            }
             // Merge caller headers (attribution + Authorization assembled by
             // the host) with the endpoint path. The transport never sees a
             // secret it did not receive via headers.

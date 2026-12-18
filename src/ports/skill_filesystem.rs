@@ -104,6 +104,12 @@ fn read_description(path: &Path) -> String {
     let Ok(file) = std::fs::File::open(path) else {
         return String::new();
     };
+    let Ok(opened_meta) = file.metadata() else {
+        return String::new();
+    };
+    if !opened_meta.file_type().is_file() {
+        return String::new();
+    }
     let mut bytes = Vec::new();
     if file
         .take(MAX_SKILL_MD_BYTES)
@@ -226,6 +232,14 @@ mod tests {
             std::fs::create_dir_all(root.join("linked-file")).unwrap();
             std::os::unix::fs::symlink(outside.join("SKILL.md"), root.join("linked-file/SKILL.md"))
                 .unwrap();
+            std::fs::create_dir_all(root.join("fifo-skill")).unwrap();
+            let fifo_status = std::process::Command::new("mkfifo")
+                .arg(root.join("fifo-skill/SKILL.md"))
+                .status();
+            assert!(
+                fifo_status.is_ok_and(|s| s.success()),
+                "mkfifo should succeed on unix"
+            );
         }
 
         let discovered = discover(&root, "filesystem");
