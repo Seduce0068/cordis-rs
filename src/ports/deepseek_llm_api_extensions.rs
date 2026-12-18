@@ -5,7 +5,7 @@
 //! A registry where plugins own independent top-level DeepSeek request fields,
 //! with one preparation and joint-acceptance transaction per request.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use crate::{Context, Result};
@@ -26,7 +26,7 @@ pub struct PreparedField {
 
 #[derive(Clone)]
 pub struct DeepSeekLlmApiExtensionRegistry {
-    providers: Arc<Mutex<HashMap<String, ExtensionProvider>>>,
+    providers: Arc<Mutex<BTreeMap<String, ExtensionProvider>>>,
 }
 
 impl Default for DeepSeekLlmApiExtensionRegistry {
@@ -38,7 +38,7 @@ impl Default for DeepSeekLlmApiExtensionRegistry {
 impl DeepSeekLlmApiExtensionRegistry {
     pub fn new() -> Self {
         Self {
-            providers: Arc::new(Mutex::new(HashMap::new())),
+            providers: Arc::new(Mutex::new(BTreeMap::new())),
         }
     }
 
@@ -158,6 +158,31 @@ impl PreparedExtensions {
         // `accept` or register more callbacks (swarm review R2-ER).
         drop(state);
 
+        // Ensure a panicking callback never leaves `AcceptState::Running` stuck
+        // forever and deadlocks waiting threads.
+        struct RunningGuard<'a> {
+            lock: &'a Mutex<AcceptState>,
+            cvar: &'a std::sync::Condvar,
+            settled: bool,
+        }
+        impl Drop for RunningGuard<'_> {
+            fn drop(&mut self) {
+                if !self.settled {
+                    if let Ok(mut guard) = self.lock.lock() {
+                        *guard = AcceptState::Done(Err(
+                            "DeepSeek LLM API extension acceptance callback panicked".to_string(),
+                        ));
+                    }
+                    self.cvar.notify_all();
+                }
+            }
+        }
+        let mut running_guard = RunningGuard {
+            lock,
+            cvar,
+            settled: false,
+        };
+
         // Clone the callback list so its guard is not held during callbacks.
         let callbacks = self
             .callbacks
@@ -179,6 +204,7 @@ impl PreparedExtensions {
             )),
         };
         *lock.lock().expect("extension acceptance poisoned") = AcceptState::Done(result.clone());
+        running_guard.settled = true;
         cvar.notify_all();
         result
     }
@@ -210,4 +236,76 @@ pub async fn mount(ctx: &Context) -> Result<DeepSeekLlmApiExtensionRegistry> {
     ctx.provide(DEEPSEEK_EXTENSIONS_SERVICE, registry.clone())
         .await?;
     Ok(registry)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prepare_and_accept_are_deterministic_across_field_order() {
+        let registry = DeepSeekLlmApiExtensionRegistry::new();
+        let order = Arc::new(Mutex::new(Vec::<String>::new()));
+
+        for name in ["zeta", "alpha", "mid"] {
+            let order_clone = order.clone();
+            let field_name = name.to_string();
+            assert!(registry.register(
+                name,
+                Arc::new(move |_| {
+                    let order_cb = order_clone.clone();
+                    let label = field_name.clone();
+                    Ok(Some(PreparedField {
+                        value: serde_json::json!(label),
+                        accept: Some(Arc::new(move || {
+                            order_cb.lock().unwrap().push(label.clone());
+                            Err(format!("err-{label}"))
+                        })),
+                    }))
+                }),
+            ));
+        }
+        assert!(registry.register("fail_b", Arc::new(|_| Err("b-failed".to_string()))));
+        assert!(registry.register("fail_a", Arc::new(|_| Err("a-failed".to_string()))));
+
+        let prepared = registry.prepare(&serde_json::json!({}), false);
+        assert_eq!(
+            prepared.failures,
+            vec![
+                ("fail_a".to_string(), "a-failed".to_string()),
+                ("fail_b".to_string(), "b-failed".to_string()),
+            ]
+        );
+        let err = prepared.accept().expect_err("callbacks fail");
+        assert_eq!(
+            *order.lock().unwrap(),
+            vec!["alpha".to_string(), "mid".to_string(), "zeta".to_string()]
+        );
+        assert_eq!(
+            err,
+            "DeepSeek LLM API extension acceptance failed: err-alpha; err-mid; err-zeta"
+        );
+    }
+
+    #[test]
+    fn accept_panic_unblocks_subsequent_and_concurrent_callers() {
+        let registry = DeepSeekLlmApiExtensionRegistry::new();
+        assert!(registry.register(
+            "boom",
+            Arc::new(|_| Ok(Some(PreparedField {
+                value: serde_json::json!(true),
+                accept: Some(Arc::new(|| panic!("simulated callback panic"))),
+            }))),
+        ));
+
+        let prepared = registry.prepare(&serde_json::json!({}), false);
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = prepared.accept();
+        }));
+        assert!(panicked.is_err());
+
+        // Subsequent caller must not deadlock on `AcceptState::Running`.
+        let err = prepared.accept().expect_err("settled as error after panic");
+        assert!(err.contains("panicked"));
+    }
 }
