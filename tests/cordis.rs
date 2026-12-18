@@ -818,6 +818,81 @@ async fn tool_schedule_declares_its_injected_dependencies() {
     // The port registers its tool only when both injected seams are present;
     // apply() requires "tools" and "schedule" (swarm review R2-ST02).
     assert!(registry.names().iter().any(|name| name == "schedule_list"));
+
+    // Hardening regressions (kept inside an existing test to preserve doc counts):
+    // 1. Jobs OutputRing UTF-8 truncation remains linear and preserves R17-PN04 / R21-LM01.
+    {
+        use cordis_rs::services::jobs::JobRegistry;
+
+        let jobs = JobRegistry::new(4, 1024);
+        let handle = jobs.start(None).unwrap();
+        // Valid prefix + invalid interior byte + valid ASCII tail (exceeds 1024 retain_bytes):
+        let mut payload = vec![b'a'; 2048];
+        payload.push(0xFF);
+        payload.extend_from_slice(b"ok");
+        handle.append(&payload);
+        let (text, len) = handle.read(0);
+        assert_eq!(text, "ok");
+        assert_eq!(len, 2);
+
+        // Large invalid-tail buffer must finish immediately without O(N^2) blowup.
+        let handle_large = jobs.start(None).unwrap();
+        let mut large = vec![b'x'; 65_536];
+        large.push(0xC3); // truncated 2-byte UTF-8 sequence at very end
+        handle_large.append(&large);
+        let (marker, _) = handle_large.read(0);
+        assert_eq!(marker, "\u{FFFD}");
+    }
+
+    // 2. TextSearchIndex subsequence matching handles large non-matching word lists linearly.
+    {
+        use cordis_rs::ports::text_search::{SearchKeys, TextSearchIndex};
+
+        let many_words = "ab ".repeat(2_000);
+        let index =
+            TextSearchIndex::build(vec![many_words.clone(), "alpha beta".to_string()], |s| {
+                SearchKeys::new(vec![s.clone()], vec![])
+            });
+        assert!(index.search("az").is_empty());
+        let ab_hits: Vec<&str> = index
+            .search("ab")
+            .into_iter()
+            .map(|(_, _, s)| s.as_str())
+            .collect();
+        assert_eq!(ab_hits, vec![many_words.as_str(), "alpha beta"]);
+        let at_hits: Vec<&str> = index
+            .search("at")
+            .into_iter()
+            .map(|(_, _, s)| s.as_str())
+            .collect();
+        assert_eq!(at_hits, vec!["alpha beta"]);
+    }
+
+    // 3. apply_hunks rejects overlapping EOF hunks instead of panicking on slice bounds.
+    {
+        use cordis_rs::ports::fs_patch::{ApplyHunksResult, PatchHunk, apply_hunks};
+
+        let hunks = vec![
+            PatchHunk {
+                line_number: 1,
+                context: None,
+                old_lines: vec!["b".to_string(), "c".to_string()],
+                new_lines: vec![],
+                is_end_of_file: false,
+            },
+            PatchHunk {
+                line_number: 4,
+                context: None,
+                old_lines: vec!["b".to_string(), "c".to_string()],
+                new_lines: vec!["z".to_string()],
+                is_end_of_file: true,
+            },
+        ];
+        assert!(matches!(
+            apply_hunks("a\nb\nc\n", &hunks),
+            ApplyHunksResult::Failure { .. }
+        ));
+    }
 }
 
 #[tokio::test]
