@@ -16,7 +16,9 @@ pub fn estimate_text(text: &str) -> usize {
 
 /// Estimate one message including role framing overhead.
 pub fn estimate_message(role: &str, content: &str) -> usize {
-    estimate_text(role) + estimate_text(content) + 4
+    estimate_text(role)
+        .saturating_add(estimate_text(content))
+        .saturating_add(4)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -58,8 +60,8 @@ impl TokenMeter {
                 .get("text")
                 .and_then(|value| value.as_str())
                 .unwrap_or_default();
-            total += estimate_message(role, content);
-            count += 1;
+            total = total.saturating_add(estimate_message(role, content));
+            count = count.saturating_add(1);
         }
         TokenMeasurement {
             total_tokens: total,

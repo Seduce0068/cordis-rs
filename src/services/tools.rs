@@ -535,10 +535,10 @@ impl ToolPipeline {
                             }
                             let delay = retry
                                 .as_ref()
-                                .map(|policy| policy.backoff_ms(attempt + 1, 0.5))
+                                .map(|policy| policy.backoff_ms(attempt.saturating_add(1), 0.5))
                                 .unwrap_or(0);
                             tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
-                            attempt += 1;
+                            attempt = attempt.saturating_add(1);
                         }
                     }
                 }

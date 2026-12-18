@@ -77,6 +77,11 @@ impl CompactionEngine {
         config: CompactionConfig,
         meter: TokenMeter,
     ) -> std::result::Result<Self, crate::Error> {
+        if !config.pressure_threshold.is_finite() || config.pressure_threshold < 0.0 {
+            return Err(crate::Error::Other(
+                "compaction pressure_threshold must be finite and non-negative".to_string(),
+            ));
+        }
         let base = config.head_chars.saturating_add(config.tail_chars);
         // Guard the derived threshold explicitly: saturating alone would clamp
         // to usize::MAX and silently pass the pruner's bound check (swarm
