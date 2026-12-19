@@ -21,7 +21,7 @@ fn arg<'a>(args: &'a serde_json::Value, key: &str) -> std::result::Result<&'a st
 }
 
 fn clip(text: String) -> String {
-    if text.chars().count() <= DEFAULT_MAX_OUTPUT_CHARS {
+    if text.chars().nth(DEFAULT_MAX_OUTPUT_CHARS).is_none() {
         return text;
     }
     let kept: String = text.chars().take(DEFAULT_MAX_OUTPUT_CHARS).collect();
@@ -119,7 +119,7 @@ fn handler(fs: FileSystem) -> ToolHandler {
                     let text = fs
                         .read_text(path)
                         .map_err(|e| ToolError::Execution(e.to_string()))?;
-                    let occurrences = text.matches(old).count();
+                    let occurrences = text.matches(old).take(2).count();
                     if occurrences == 0 {
                         return Err(ToolError::Execution("FS_EDIT_NOT_FOUND".to_string()));
                     }
@@ -254,6 +254,130 @@ mod tests {
             "unexpected error: {err:?}"
         );
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "");
+
+        // Verify short-circuited ambiguity detection on repeated matches.
+        std::fs::write(&target, "dup dup dup").unwrap();
+        let dup_err = tools
+            .invoke(
+                "str_replace_editor",
+                serde_json::json!({
+                    "command": "str_replace",
+                    "path": target_str,
+                    "old_str": "dup",
+                    "new_str": "one"
+                }),
+                ToolExecContext::agent("test"),
+            )
+            .await
+            .expect_err("ambiguous str_replace must be rejected");
+        assert!(
+            matches!(dup_err, ToolError::Execution(ref msg) if msg == "FS_AMBIGUOUS_EDIT"),
+            "unexpected error: {dup_err:?}"
+        );
+
+        // Verify compaction_image_offload zero-count and duplicate-seq merging.
+        let zero_picked = crate::ports::compaction_image_offload::select_oldest_after(
+            &[(1, vec![0, 1])],
+            &[],
+            0,
+            0,
+        );
+        assert!(zero_picked.is_empty(), "count == 0 must return empty vec");
+        let merged_picked = crate::ports::compaction_image_offload::select_oldest_after(
+            &[(1, vec![0, 1, 2])],
+            &[(1, vec![0]), (1, vec![1])],
+            5,
+            0,
+        );
+        assert_eq!(
+            merged_picked,
+            vec![crate::ports::compaction_image_offload::OffloadTarget {
+                seq: 1,
+                image_indexes: vec![2],
+            }]
+        );
+
+        // Verify session_log_deepseek incremental fitting_prefix matches full envelope byte budget.
+        let sessions = crate::services::sessions::SessionStore::default();
+        let session = sessions.create(Some("s-prefix".to_string()), None).unwrap();
+        session.append("msg", serde_json::json!({ "role": "user", "status": "ok" }));
+        session.append(
+            "msg",
+            serde_json::json!({ "role": "assistant", "status": "ok" }),
+        );
+        let (all_events, all_seq) =
+            crate::ports::session_log_deepseek::fitting_prefix(&sessions, "s-prefix", 0, 10_000)
+                .unwrap();
+        assert_eq!(all_events.len(), 2);
+        assert_eq!(all_seq, 2);
+        let one_envelope = serde_json::json!({
+            "header": { "version": 1, "id": "s-prefix" },
+            "events": { "included": [&all_events[0]] },
+        });
+        let exact_one_bytes = serde_json::to_vec(&one_envelope).unwrap().len();
+        let (one_events, one_seq) = crate::ports::session_log_deepseek::fitting_prefix(
+            &sessions,
+            "s-prefix",
+            0,
+            exact_one_bytes,
+        )
+        .unwrap();
+        assert_eq!(one_events.len(), 1);
+        assert_eq!(one_seq, 1);
+        let (none_events, none_seq) = crate::ports::session_log_deepseek::fitting_prefix(
+            &sessions,
+            "s-prefix",
+            0,
+            exact_one_bytes - 1,
+        )
+        .unwrap();
+        assert!(none_events.is_empty());
+        assert_eq!(none_seq, 0);
+
+        // Verify tool_todo write_with_version clears todo_in_flight if future is dropped before completion.
+        let todo_ctx = Context::root("todo-cancel-test");
+        let todo_tools = crate::ports::tool_todo::mount(&todo_ctx, false)
+            .await
+            .unwrap();
+        let cancelled_fut = todo_tools.tools.write_with_version(
+            "todo_write",
+            crate::ports::tool_todo::TodoWriteArgs {
+                todos: vec![crate::ports::tool_todo::RawTodo::new(
+                    "cancelled",
+                    "pending",
+                )],
+            },
+            crate::ports::tool_todo::ToolExecution::agent("test"),
+            0,
+        );
+        {
+            use std::future::Future;
+            let mut boxed = Box::pin(cancelled_fut);
+            let waker = std::task::Waker::noop();
+            let mut poll_cx = std::task::Context::from_waker(waker);
+            let _ = boxed.as_mut().poll(&mut poll_cx);
+            drop(boxed);
+        }
+        // Subsequent write_with_version must not be stuck with "todo write already in flight".
+        let next_version = todo_tools.tools.todo_version();
+        let follow_up = todo_tools
+            .tools
+            .write_with_version(
+                "todo_write",
+                crate::ports::tool_todo::TodoWriteArgs {
+                    todos: vec![crate::ports::tool_todo::RawTodo::new(
+                        "after-cancel",
+                        "pending",
+                    )],
+                },
+                crate::ports::tool_todo::ToolExecution::agent("test"),
+                next_version,
+            )
+            .await;
+        assert!(
+            follow_up.is_ok(),
+            "todo_in_flight must reset after drop: {follow_up:?}"
+        );
 
         let _ = std::fs::remove_dir_all(&base);
     }

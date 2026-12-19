@@ -19,7 +19,9 @@ fn preview(blocks: Option<&serde_json::Value>, limit: usize) -> String {
     let Some(blocks) = blocks.and_then(|value| value.as_array()) else {
         return String::new();
     };
+    let cap = limit.saturating_mul(2);
     let mut text = String::new();
+    let mut text_chars = 0usize;
     let mut unread = false;
     for block in blocks {
         if block.get("type").and_then(|value| value.as_str()) != Some("text") {
@@ -29,21 +31,20 @@ fn preview(blocks: Option<&serde_json::Value>, limit: usize) -> String {
             .get("text")
             .and_then(|value| value.as_str())
             .unwrap_or("");
-        if text.chars().count() >= limit.saturating_mul(2) {
+        if text_chars >= cap {
             unread = true;
             break;
         }
-        let chars: Vec<char> = content.chars().collect();
-        let clipped = chars.len() > limit.saturating_mul(2);
-        let chunk: String = if clipped {
-            chars[..limit.saturating_mul(2)].iter().collect()
-        } else {
-            content.to_string()
-        };
+        let mut chars = content.chars();
+        let chunk: String = chars.by_ref().take(cap).collect();
+        let chunk_chars = chunk.chars().count();
+        let clipped = chars.next().is_some();
         if !text.is_empty() {
             text.push(' ');
+            text_chars = text_chars.saturating_add(1);
         }
         text.push_str(&chunk);
+        text_chars = text_chars.saturating_add(chunk_chars);
         if clipped {
             unread = true;
             break;

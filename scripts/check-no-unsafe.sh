@@ -3,6 +3,8 @@
 # Comments and string literals that merely mention the word are allowed.
 set -euo pipefail
 
+cd "$(dirname "$0")/.."
+
 # Scan the whole repository (excluding build artifacts) so benches/, build.rs
 # and any future Rust source cannot bypass the gate (swarm review R4-CI03).
 # The pattern also covers `unsafe extern` forms.

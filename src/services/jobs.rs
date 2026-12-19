@@ -56,8 +56,19 @@ impl OutputRing {
             let mut drop_count = cap;
             // Never cut in the middle of a UTF-8 sequence: the retained tail
             // would decode with U+FFFD forever (swarm review R17-PN04).
-            while drop_count < guard.len() && std::str::from_utf8(&guard[drop_count..]).is_err() {
-                drop_count += 1;
+            // Advance past each invalid span via Utf8Error so worst-case
+            // truncation stays O(N) rather than re-scanning the tail O(N^2).
+            while drop_count < total {
+                match std::str::from_utf8(&guard[drop_count..]) {
+                    Ok(_) => break,
+                    Err(err) => {
+                        let valid = err.valid_up_to();
+                        let invalid = err.error_len().unwrap_or(total - drop_count - valid);
+                        drop_count = drop_count
+                            .saturating_add(valid.saturating_add(invalid).max(1))
+                            .min(total);
+                    }
+                }
             }
             guard.drain(..drop_count);
             if drop_count == total {

@@ -25,7 +25,7 @@ pub fn measure_content(blocks: &[serde_json::Value]) -> usize {
                 .map(|text| text.chars().count())
                 .unwrap_or(0)
         })
-        .sum()
+        .fold(0usize, usize::saturating_add)
 }
 
 /// Prune text blocks, asserting the upstream invariant that the rendered
@@ -76,7 +76,7 @@ pub fn prune_session(pruner: &ToolResultPruner, session: &Session) -> PruneSessi
             continue;
         };
         if let Some(result) = pruner.prune_text(text) {
-            chars_removed += result.removed_chars;
+            chars_removed = chars_removed.saturating_add(result.removed_chars);
             events.push(session.append(
                 SHADOW_PRICE_EVENT,
                 serde_json::json!({ "sourceEventSeqs": [event.seq] }),
@@ -89,7 +89,7 @@ pub fn prune_session(pruner: &ToolResultPruner, session: &Session) -> PruneSessi
                     "op": "replace",
                 }),
             ));
-            pruned += 1;
+            pruned = pruned.saturating_add(1);
         }
     }
     PruneSessionResult {

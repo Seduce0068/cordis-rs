@@ -5,9 +5,10 @@
 //! Phase 1 provides the policy service only; enforcement (runner chain) is
 //! deferred. Starts `read-only` (fail-safe), unlike local PermissionPresets.
 
-use std::collections::HashSet;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::services::permission_presets::SandboxMode;
 
@@ -99,7 +100,7 @@ pub struct ResolvedPolicy {
 pub struct SandboxPolicyService {
     config: SandboxPolicyConfig,
     projections: SessionProjectionRegistry,
-    writable_roots: Arc<std::sync::RwLock<HashSet<PathBuf>>>,
+    writable_roots: Arc<std::sync::RwLock<BTreeMap<PathBuf, usize>>>,
 }
 
 fn parse_mode(raw: &str) -> Option<SandboxMode> {
@@ -149,11 +150,13 @@ impl SandboxPolicyService {
             .filter(|path| is_valid_path(path))
             .unwrap_or_else(|| self.config.workspace_root.clone());
         let mut roots = self.config.additional_writable_roots.clone();
-        let registered = self
+        let registered: Vec<PathBuf> = self
             .writable_roots
             .read()
             .expect("writable roots poisoned")
-            .clone();
+            .keys()
+            .cloned()
+            .collect();
         for root in registered {
             if !roots.contains(&root) {
                 roots.push(root);
@@ -175,17 +178,31 @@ impl SandboxPolicyService {
                 root.display()
             )));
         }
-        self.writable_roots
-            .write()
-            .expect("writable roots poisoned")
-            .insert(root.clone());
-        let roots = self.writable_roots.clone();
-        Ok(Disposer::new(move || {
-            roots
+        {
+            let mut guard = self
+                .writable_roots
                 .write()
-                .expect("writable roots poisoned")
-                .remove(&root);
-            async { Ok(()) }
+                .expect("writable roots poisoned");
+            *guard.entry(root.clone()).or_insert(0) += 1;
+        }
+        let roots = self.writable_roots.clone();
+        let disposed = Arc::new(AtomicBool::new(false));
+        Ok(Disposer::new(move || {
+            let roots = roots.clone();
+            let root = root.clone();
+            let disposed = disposed.clone();
+            async move {
+                if !disposed.swap(true, Ordering::SeqCst) {
+                    let mut guard = roots.write().expect("writable roots poisoned");
+                    if let Some(count) = guard.get_mut(&root) {
+                        *count -= 1;
+                        if *count == 0 {
+                            guard.remove(&root);
+                        }
+                    }
+                }
+                Ok(())
+            }
         }))
     }
 }
@@ -418,7 +435,7 @@ pub async fn mount(ctx: &Context, config: SandboxPolicyConfig) -> Result<Sandbox
     let service = SandboxPolicyService {
         config,
         projections: (*projections).clone(),
-        writable_roots: Arc::new(std::sync::RwLock::new(HashSet::new())),
+        writable_roots: Arc::new(std::sync::RwLock::new(BTreeMap::new())),
     };
     ctx.provide("sandboxPolicy", service.clone()).await?;
     let fiber = crate::Fiber::mount_retained(
@@ -442,4 +459,73 @@ pub async fn mount(ctx: &Context, config: SandboxPolicyConfig) -> Result<Sandbox
     })
     .await?;
     Ok(service)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_service() -> SandboxPolicyService {
+        SandboxPolicyService {
+            config: SandboxPolicyConfig {
+                mode: SandboxMode::WorkspaceWrite,
+                workspace_root: PathBuf::from("/workspace"),
+                additional_writable_roots: Vec::new(),
+            },
+            projections: SessionProjectionRegistry::default(),
+            writable_roots: Arc::new(std::sync::RwLock::new(BTreeMap::new())),
+        }
+    }
+
+    #[tokio::test]
+    async fn resolve_orders_registered_writable_roots_deterministically() {
+        let service = make_service();
+        let _d1 = service
+            .register_writable_root(PathBuf::from("/tmp/z-root"))
+            .expect("valid root");
+        let _d2 = service
+            .register_writable_root(PathBuf::from("/tmp/a-root"))
+            .expect("valid root");
+        let _d3 = service
+            .register_writable_root(PathBuf::from("/tmp/m-root"))
+            .expect("valid root");
+
+        let resolved = service.resolve(None, None);
+        assert_eq!(
+            resolved.additional_writable_roots,
+            vec![
+                PathBuf::from("/tmp/a-root"),
+                PathBuf::from("/tmp/m-root"),
+                PathBuf::from("/tmp/z-root"),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn duplicate_writable_root_registration_is_reference_counted() {
+        let service = make_service();
+        let path = PathBuf::from("/tmp/shared-root");
+        let d1 = service
+            .register_writable_root(path.clone())
+            .expect("valid root");
+        let d2 = service
+            .register_writable_root(path.clone())
+            .expect("valid root");
+
+        d1.dispose().await.expect("first dispose");
+        // Disposing d1 a second time must not decrement d2's reference.
+        d1.dispose().await.expect("idempotent dispose");
+        assert_eq!(
+            service.resolve(None, None).additional_writable_roots,
+            vec![path.clone()]
+        );
+
+        d2.dispose().await.expect("second dispose");
+        assert!(
+            service
+                .resolve(None, None)
+                .additional_writable_roots
+                .is_empty()
+        );
+    }
 }

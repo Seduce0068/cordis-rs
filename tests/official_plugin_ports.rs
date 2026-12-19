@@ -2410,11 +2410,30 @@ async fn mcp_resources_scope_isolation_and_uri_allowlist() {
         .invoke(
             cordis_rs::plugin_ports::READ_RESOURCE,
             serde_json::json!({ "server": "private", "uri": "file:///etc/passwd" }),
-            scoped_exec,
+            scoped_exec.clone(),
         )
         .await
         .unwrap_err();
     assert!(error.to_string().contains("scheme not allowed"));
+
+    // Control characters and whitespace in URIs are rejected before dispatch.
+    for bad_uri in [
+        "https://example.com\r\nX-Inject: 1",
+        "https://example.com /evil",
+    ] {
+        let error = tools
+            .invoke(
+                cordis_rs::plugin_ports::READ_RESOURCE,
+                serde_json::json!({ "server": "private", "uri": bad_uri }),
+                scoped_exec.clone(),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("invalid characters"),
+            "expected invalid characters error for {bad_uri:?}, got: {error}"
+        );
+    }
     assert!(registry.unregister_scoped(
         &ScopeKey::Both {
             agent: "agent-a".to_string(),

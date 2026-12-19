@@ -51,7 +51,7 @@ fn balance_at(events: &[SessionEvent], cut: usize) -> Result<CutBalance, ToolPai
     let mut open = 0usize;
     for event in &events[..cut] {
         match event.event_type.as_str() {
-            "tool/call" => open += 1,
+            "tool/call" => open = open.saturating_add(1),
             "tool/result" => {
                 if open == 0 {
                     return Err(ToolPairingError::OrphanResult { seq: event.seq });
@@ -68,11 +68,33 @@ fn balance_at(events: &[SessionEvent], cut: usize) -> Result<CutBalance, ToolPai
     })
 }
 
-/// Balanced state at every cut (N events → N+1 cuts).
+/// Balanced state at every cut (N events → N+1 cuts) in a single O(N) pass.
 pub fn all_cuts(events: &[SessionEvent]) -> Result<Vec<CutBalance>, ToolPairingError> {
-    (0..=events.len())
-        .map(|cut| balance_at(events, cut))
-        .collect()
+    let mut cuts = Vec::with_capacity(events.len().saturating_add(1));
+    let mut open = 0usize;
+    cuts.push(CutBalance {
+        index: 0,
+        open_calls: 0,
+        safe: true,
+    });
+    for (idx, event) in events.iter().enumerate() {
+        match event.event_type.as_str() {
+            "tool/call" => open = open.saturating_add(1),
+            "tool/result" => {
+                if open == 0 {
+                    return Err(ToolPairingError::OrphanResult { seq: event.seq });
+                }
+                open -= 1;
+            }
+            _ => {}
+        }
+        cuts.push(CutBalance {
+            index: idx + 1,
+            open_calls: open,
+            safe: open == 0,
+        });
+    }
+    Ok(cuts)
 }
 
 fn index_of_seq(events: &[SessionEvent], seq: u64) -> Result<usize, ToolPairingError> {

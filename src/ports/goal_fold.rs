@@ -315,7 +315,7 @@ pub fn goal_change_ref(change: &GoalChange) -> GoalRef {
 }
 
 fn require_next_revision(current: &GoalSnapshot, next: GoalRef, operation: &str) -> FoldResult<()> {
-    if next.id != current.id || next.revision != current.revision + 1 {
+    if next.id != current.id || current.revision.checked_add(1) != Some(next.revision) {
         return Err(format!(
             "goal {operation} must advance the current goal by one revision"
         ));
@@ -486,7 +486,7 @@ pub fn apply_goal_event(state: &mut GoalFoldState, event: &SessionEvent) -> Fold
         let round = source.get("round").and_then(|v| v.as_u64());
         if goal_id != Some(current.id.as_str())
             || revision != Some(current.revision)
-            || round != Some(state.rounds_started + 1)
+            || state.rounds_started.checked_add(1) != round
             || round.is_none_or(|r| r > current.max_goal_rounds)
         {
             return Err(format!(

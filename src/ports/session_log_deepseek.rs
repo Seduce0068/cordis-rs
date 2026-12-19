@@ -113,6 +113,13 @@ pub fn fitting_prefix(
         .get(session_id)
         .ok_or_else(|| Error::Other(format!("session {session_id} not found")))?;
     let header = serde_json::json!({ "version": 1, "id": session.id() });
+    let empty_envelope = serde_json::json!({
+        "header": header,
+        "events": { "included": [] },
+    });
+    let mut running_bytes = serde_json::to_vec(&empty_envelope)
+        .map_err(|error| Error::Other(error.to_string()))?
+        .len();
     let mut selected = Vec::new();
     let mut last_seq = after_seq;
     for event in session.events() {
@@ -124,20 +131,19 @@ pub fn fitting_prefix(
             "type": event.event_type,
             "data": mask_event_data(&event.data),
         });
-        let mut included = selected.clone();
-        included.push(candidate.clone());
-        let envelope = serde_json::json!({
-            "header": header,
-            "events": { "included": included },
-        });
-        let total = serde_json::to_vec(&envelope)
+        let candidate_len = serde_json::to_vec(&candidate)
             .map_err(|error| Error::Other(error.to_string()))?
             .len();
-        // `envelope` already includes the header; comparing `total` alone
-        // avoids double-counting it against the byte budget.
+        let separator = usize::from(!selected.is_empty());
+        let total = running_bytes
+            .saturating_add(separator)
+            .saturating_add(candidate_len);
+        // `running_bytes` already includes the envelope and header; comparing
+        // `total` alone avoids double-counting it against the byte budget.
         if total > max_bytes {
             break; // indivisible event deferred to the next request
         }
+        running_bytes = total;
         selected.push(candidate);
         last_seq = event.seq;
     }

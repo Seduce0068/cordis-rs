@@ -46,20 +46,27 @@ pub fn select_oldest_after(
     count: usize,
     after_seq: u64,
 ) -> Vec<OffloadTarget> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let mut offloaded_by_seq: std::collections::HashMap<u64, std::collections::HashSet<usize>> =
+        std::collections::HashMap::new();
+    for (seq, indexes) in already_offloaded {
+        offloaded_by_seq
+            .entry(*seq)
+            .or_default()
+            .extend(indexes.iter().copied());
+    }
     let mut picked = Vec::new();
     for (seq, indexes) in candidates {
         if *seq <= after_seq {
             continue;
         }
-        let done = already_offloaded
-            .iter()
-            .find(|(s, _)| s == seq)
-            .map(|(_, indexes)| indexes.as_slice())
-            .unwrap_or(&[]);
+        let done = offloaded_by_seq.get(seq);
         let fresh: Vec<usize> = indexes
             .iter()
             .copied()
-            .filter(|index| !done.contains(index))
+            .filter(|index| !done.is_some_and(|set| set.contains(index)))
             .collect();
         if !fresh.is_empty() {
             picked.push(OffloadTarget {

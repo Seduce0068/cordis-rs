@@ -243,6 +243,23 @@ impl crate::Plugin for HooksClaudeCodePlugin {
     }
 
     async fn apply(&self, ctx: &Context) -> Result<()> {
+        // Hosts may construct `HooksConfig` directly and bypass `parse_config`;
+        // fail closed on invalid regex matchers or blank commands so deny hooks
+        // cannot be silently disabled.
+        for entry in &self.config.hooks {
+            if entry.command.trim().is_empty() {
+                return Err(crate::Error::Other(
+                    "hooks-claude-code: hook command must be non-blank".to_string(),
+                ));
+            }
+            if let Some(reason) =
+                crate::services::hook_protocol::matcher_diagnostic(entry.matcher.as_deref(), false)
+            {
+                return Err(crate::Error::Other(format!(
+                    "hooks-claude-code: invalid matcher: {reason}"
+                )));
+            }
+        }
         let _ = ctx
             .require::<crate::services::shell::Shell>("shell")
             .await?;
@@ -257,6 +274,18 @@ impl crate::Plugin for HooksClaudeCodePlugin {
 }
 
 pub async fn mount(ctx: &Context, config: HooksConfig) -> Result<()> {
-    let _ = crate::Fiber::mount_retained(ctx, Box::new(HooksClaudeCodePlugin { config })).await?;
+    let fiber =
+        crate::Fiber::mount_retained(ctx, Box::new(HooksClaudeCodePlugin { config })).await?;
+    ctx.effect(move |scope| {
+        let fiber = fiber.clone();
+        async move {
+            scope.on_dispose(move || async move {
+                fiber.unload().await?;
+                Ok(())
+            });
+            Ok(())
+        }
+    })
+    .await?;
     Ok(())
 }

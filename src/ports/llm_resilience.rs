@@ -70,7 +70,7 @@ pub fn with_llm_timeout(handler: StreamHandler, budget: Duration) -> StreamHandl
 pub fn with_llm_total_timeout(handler: StreamHandler, total: Duration) -> StreamHandler {
     let total_ms = total.as_millis();
     Arc::new(move |request: LlmRequest| {
-        let deadline = tokio::time::Instant::now() + total;
+        let deadline = tokio::time::Instant::now().checked_add(total);
         let stream = handler(request);
         Box::pin(futures::stream::unfold(
             (stream, deadline, false, total_ms),
@@ -78,7 +78,11 @@ pub fn with_llm_total_timeout(handler: StreamHandler, total: Duration) -> Stream
                 if terminated {
                     return None;
                 }
-                match tokio::time::timeout_at(deadline, stream.next()).await {
+                let next = match deadline {
+                    Some(deadline) => tokio::time::timeout_at(deadline, stream.next()).await,
+                    None => Ok(stream.next().await),
+                };
+                match next {
                     Ok(Some(chunk)) => Some((chunk, (stream, deadline, false, total_ms))),
                     Ok(None) => None,
                     Err(_) => Some((
@@ -136,7 +140,7 @@ pub fn with_llm_retry(handler: StreamHandler, policy: RetryPolicy) -> StreamHand
                     {
                         return StreamChunk::Error(reason);
                     }
-                    attempt += 1;
+                    attempt = attempt.saturating_add(1);
                     let delay = policy.backoff_ms(attempt, 0.5);
                     if delay > 0 {
                         tokio::time::sleep(Duration::from_millis(delay)).await;

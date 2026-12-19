@@ -155,4 +155,109 @@ async fn command_compact_runs_after_both_injections_and_reloads() {
     ctx.remove_service("compaction").unwrap();
     fiber.refresh().await.unwrap();
     assert_eq!(fiber.state(), Lifecycle::Pending);
+
+    verify_pass5_port_hardening();
+}
+
+fn verify_pass5_port_hardening() {
+    use cordis_rs::ports::{goal_fold, session_turn_outline, tool_pairing};
+    use cordis_rs::services::sessions::SessionEvent;
+
+    // 1. tool_pairing::all_cuts O(N) parity & orphan error reporting.
+    let mut events = Vec::new();
+    for i in 0u64..200 {
+        events.push(SessionEvent {
+            seq: i * 2 + 1,
+            event_type: "tool/call".to_string(),
+            data: serde_json::json!({}),
+        });
+        events.push(SessionEvent {
+            seq: i * 2 + 2,
+            event_type: "tool/result".to_string(),
+            data: serde_json::json!({}),
+        });
+    }
+    let cuts = tool_pairing::all_cuts(&events).expect("balanced sequence");
+    assert_eq!(cuts.len(), events.len() + 1);
+    assert!(cuts[0].safe && cuts[0].open_calls == 0);
+    assert!(!cuts[1].safe && cuts[1].open_calls == 1);
+    assert!(cuts[2].safe && cuts[2].open_calls == 0);
+    assert!(cuts.last().unwrap().safe);
+
+    let orphan = vec![SessionEvent {
+        seq: 42,
+        event_type: "tool/result".to_string(),
+        data: serde_json::json!({}),
+    }];
+    assert_eq!(
+        tool_pairing::all_cuts(&orphan),
+        Err(tool_pairing::ToolPairingError::OrphanResult { seq: 42 })
+    );
+
+    // 2. goal_fold rejects u64::MAX revision/round overflow instead of panicking or wrapping.
+    let mut overflow_state = goal_fold::GoalFoldState {
+        goal: Some(goal_fold::GoalSnapshot {
+            id: "g-max".to_string(),
+            revision: u64::MAX,
+            objective: "ship".to_string(),
+            phase: goal_fold::GoalPhase::Active,
+            max_goal_rounds: u64::MAX,
+            blocked_reason: None,
+        }),
+        rounds_started: u64::MAX,
+        created_at: Some(1),
+        updated_at: Some(1),
+        last_ref: None,
+        seen_goal_ids: std::iter::once("g-max".to_string()).collect(),
+    };
+    let wrap_clear = goal_fold::GoalChange::Clear {
+        cleared: goal_fold::GoalRef {
+            id: "g-max".to_string(),
+            revision: 0,
+        },
+        cleared_at: 2,
+    };
+    assert!(goal_fold::apply_goal_change(&mut overflow_state, wrap_clear).is_err());
+
+    let wrap_round_event = SessionEvent {
+        seq: 1,
+        event_type: "user/message".to_string(),
+        data: serde_json::json!({
+            "source": {
+                "kind": "goal",
+                "goalId": "g-max",
+                "revision": u64::MAX,
+                "round": 0
+            }
+        }),
+    };
+    assert!(goal_fold::apply_goal_event(&mut overflow_state, &wrap_round_event).is_err());
+
+    // 3. session_turn_outline preview streams large multibyte text with ellipsis.
+    let huge = "あ".repeat(10_000);
+    let state = session_turn_outline::fold(
+        serde_json::Value::Null,
+        &SessionEvent {
+            seq: 1,
+            event_type: "turn/start".to_string(),
+            data: serde_json::json!({ "turn": 1 }),
+        },
+    );
+    let state = session_turn_outline::fold(
+        state,
+        &SessionEvent {
+            seq: 2,
+            event_type: "user/message".to_string(),
+            data: serde_json::json!({
+                "source": { "kind": "user" },
+                "content": [{ "type": "text", "text": huge }]
+            }),
+        },
+    );
+    let prompt = state["turns"][0]["prompt"].as_str().unwrap();
+    assert!(prompt.ends_with('…'), "expected ellipsis: {prompt}");
+    assert_eq!(
+        prompt.chars().count(),
+        session_turn_outline::PROMPT_PREVIEW_LIMIT
+    );
 }

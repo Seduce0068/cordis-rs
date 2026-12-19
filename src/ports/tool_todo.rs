@@ -241,7 +241,7 @@ impl Tools {
         let state = self.state.clone();
         let mut guard = state.lock().expect("tools poisoned");
         definition.id = guard.next_id;
-        guard.next_id += 1;
+        guard.next_id = guard.next_id.saturating_add(1);
         let id = definition.id;
         guard.entries.push(definition);
         drop(guard);
@@ -309,9 +309,24 @@ impl Tools {
         exec: ToolExecution,
         expected_version: u64,
     ) -> std::result::Result<TodoWriteResult, ToolFailure> {
+        struct TodoInFlightGuard<'a> {
+            state: &'a Mutex<ToolsState>,
+        }
+
+        impl Drop for TodoInFlightGuard<'_> {
+            fn drop(&mut self) {
+                let mut state = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                state.todo_in_flight = false;
+            }
+        }
+
         // Check and reserve in one critical section so two concurrent callers
         // with the same expected version cannot both proceed (swarm review
-        // R11-TX01). The guard is dropped before the await.
+        // R11-TX01). The mutex guard is dropped before the await while the
+        // RAII guard ensures `todo_in_flight` resets on cancellation or panic.
         {
             let mut state = self.state.lock().expect("tools poisoned");
             if state.todo_in_flight {
@@ -327,14 +342,13 @@ impl Tools {
             }
             state.todo_in_flight = true;
         }
+        let in_flight_guard = TodoInFlightGuard { state: &self.state };
         let result = self.invoke(name, args, exec).await;
-        {
+        if result.is_ok() {
             let mut state = self.state.lock().expect("tools poisoned");
-            state.todo_in_flight = false;
-            if result.is_ok() {
-                state.todo_version += 1;
-            }
+            state.todo_version = state.todo_version.saturating_add(1);
         }
+        drop(in_flight_guard);
         result
     }
 
