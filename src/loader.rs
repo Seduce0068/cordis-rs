@@ -267,6 +267,24 @@ impl CompositionState {
         use std::io::Read as _;
 
         let path = path.as_ref();
+        let meta = match std::fs::symlink_metadata(path) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Self::default());
+            }
+            Err(error) => {
+                return Err(LoaderError::Structure(format!(
+                    "cannot read composition state {}: {error}",
+                    path.display()
+                )));
+            }
+        };
+        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+            return Err(LoaderError::Structure(format!(
+                "composition state {} must be a regular file (symlinks and special files are rejected)",
+                path.display()
+            )));
+        }
         let file = match std::fs::File::open(path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -279,6 +297,18 @@ impl CompositionState {
                 )));
             }
         };
+        let opened_meta = file.metadata().map_err(|error| {
+            LoaderError::Structure(format!(
+                "cannot stat composition state {}: {error}",
+                path.display()
+            ))
+        })?;
+        if !opened_meta.file_type().is_file() {
+            return Err(LoaderError::Structure(format!(
+                "composition state {} must be a regular file",
+                path.display()
+            )));
+        }
         let mut bytes = Vec::new();
         file.take(Self::MAX_STATE_BYTES + 1)
             .read_to_end(&mut bytes)
@@ -2275,6 +2305,28 @@ mod loader_hardening_tests {
             err.to_string().contains("limit"),
             "expected size limit error, got: {err}"
         );
+        // Non-regular targets (directories and symlinks) must fail closed.
+        let dir_err = CompositionState::try_load(&dir).unwrap_err();
+        assert!(
+            dir_err.to_string().contains("regular file"),
+            "expected regular file error for directory, got: {dir_err}"
+        );
+        #[cfg(unix)]
+        {
+            let target = dir.join("real.json");
+            let link = dir.join("link.json");
+            std::fs::write(&target, "{}").unwrap();
+            let _ = std::fs::remove_file(&link);
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            let sym_err = CompositionState::try_load(&link).unwrap_err();
+            assert!(
+                sym_err.to_string().contains("regular file"),
+                "expected regular file error for symlink, got: {sym_err}"
+            );
+            let _ = std::fs::remove_file(&link);
+            let _ = std::fs::remove_file(&target);
+        }
+
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir(&dir);
     }

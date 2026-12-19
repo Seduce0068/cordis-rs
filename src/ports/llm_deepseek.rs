@@ -49,6 +49,15 @@ impl DeepSeekConfig {
     /// path tricks are rejected by parsing rather than string matching
     /// (R3-DE04). The default keeps existing hosts working.
     pub fn validated_endpoint(&self) -> std::result::Result<String, String> {
+        if self
+            .base_url
+            .bytes()
+            .any(|byte| byte.is_ascii_control() || byte.is_ascii_whitespace())
+        {
+            return Err(
+                "DeepSeek base_url must not contain control or whitespace characters".to_string(),
+            );
+        }
         let parsed =
             url::Url::parse(&self.base_url).map_err(|_| "invalid DeepSeek base_url".to_string())?;
         if parsed.scheme() != "https" {
@@ -119,6 +128,20 @@ pub fn handler_with_transport(
             });
         }
     };
+    if api_key.is_empty()
+        || api_key
+            .bytes()
+            .any(|byte| byte.is_ascii_control() || byte.is_ascii_whitespace())
+    {
+        return Arc::new(move |_request| {
+            Box::pin(futures::stream::once(async move {
+                crate::services::llm::StreamChunk::Error(
+                    "DeepSeek API key must not be empty or contain control/whitespace characters"
+                        .to_string(),
+                )
+            }))
+        });
+    }
     headers.push(("authorization".to_string(), format!("Bearer {api_key}")));
     crate::plugin_ports::handler_from_transport(transport, endpoint, headers)
 }
