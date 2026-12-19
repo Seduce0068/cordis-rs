@@ -5,7 +5,7 @@
 //! The real service exports OTLP channels; this port keeps a bounded in-memory
 //! record of structured events for diagnostics, with count-based batching.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, RwLock};
 
 use crate::Result;
@@ -67,7 +67,7 @@ impl std::fmt::Display for TelemetryError {
 
 #[derive(Default)]
 struct ReporterState {
-    events: Vec<(EventRecord, u64)>,
+    events: VecDeque<(EventRecord, u64)>,
     next_seq: u64,
     counters: HashMap<String, u64>,
     /// Total number of events silently dropped by the max_events cap.
@@ -140,13 +140,13 @@ impl EventLogReporter {
         }
         let name: String = name;
         let mut guard = self.state.write().expect("telemetry state poisoned");
-        guard.next_seq += 1;
+        guard.next_seq = guard.next_seq.saturating_add(1);
         let seq = guard.next_seq;
         let recorded_at_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
             .unwrap_or(0);
-        guard.events.push((
+        guard.events.push_back((
             EventRecord {
                 name: name.clone(),
                 attributes,
@@ -157,7 +157,7 @@ impl EventLogReporter {
         if guard.events.len() > self.options.max_events {
             let drop_count = guard.events.len() - self.options.max_events;
             guard.events.drain(..drop_count);
-            guard.dropped_events += drop_count as u64;
+            guard.dropped_events = guard.dropped_events.saturating_add(drop_count as u64);
         }
         // Bound counter cardinality: unknown names beyond the cap collapse
         // into a shared bucket. Reserve OTHER_COUNTER_KEY for internal use.
@@ -169,7 +169,7 @@ impl EventLogReporter {
             OTHER_COUNTER_KEY.to_string()
         };
         let count = guard.counters.entry(key).or_insert(0);
-        *count += 1;
+        *count = count.saturating_add(1);
         // `%` instead of `u64::is_multiple_of` (stable only since 1.87) to
         // honour the declared MSRV of 1.85.
         Ok(*count % self.options.batch_size == 0)
@@ -193,7 +193,9 @@ impl EventLogReporter {
             .read()
             .expect("telemetry state poisoned")
             .events
-            .clone()
+            .iter()
+            .cloned()
+            .collect()
     }
 
     pub fn count(&self, name: &str) -> u64 {

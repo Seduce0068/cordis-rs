@@ -118,10 +118,29 @@ impl SystemPrompt {
     }
 
     fn interpolate(text: &str, context: &AssembleContext) -> String {
-        let mut rendered = text.to_string();
-        for (name, value) in &context.variables {
-            rendered = rendered.replace(&format!("{{{{{name}}}}}"), value);
+        if context.variables.is_empty() || !text.contains("{{") {
+            return text.to_string();
         }
+        // Single-pass scan prevents double-interpolation when a substituted
+        // value itself contains `{{other_var}}` and avoids O(V * N) full-string
+        // reallocations.
+        let mut rendered = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(open) = rest.find("{{") {
+            rendered.push_str(&rest[..open]);
+            let after_open = &rest[open + 2..];
+            if let Some(close) = after_open.find("}}") {
+                let name = &after_open[..close];
+                if let Some(value) = context.variables.get(name) {
+                    rendered.push_str(value);
+                    rest = &after_open[close + 2..];
+                    continue;
+                }
+            }
+            rendered.push_str("{{");
+            rest = after_open;
+        }
+        rendered.push_str(rest);
         rendered
     }
 
