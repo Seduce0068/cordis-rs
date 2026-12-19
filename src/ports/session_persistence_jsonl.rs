@@ -97,6 +97,21 @@ impl JsonlSessionHandle {
         // Use the same poison check as read/read_recovered so every access
         // path reports the same error kind (swarm review R16-RA01).
         self.check_not_poisoned().map_err(Error::from)?;
+        match std::fs::symlink_metadata(&self.path) {
+            Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => {
+                self.poisoned.store(true, Ordering::Release);
+                return Err(Error::from(PersistenceError::Corrupt {
+                    path: self.path.to_string_lossy().to_string(),
+                    reason: "refusing to append to symlink or non-regular session log".to_string(),
+                }));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                self.poisoned.store(true, Ordering::Release);
+                return Err(Error::Other(error.to_string()));
+            }
+        }
         let opened = OpenOptions::new()
             .create(true)
             .append(true)
@@ -163,6 +178,22 @@ impl JsonlSessionHandle {
     pub const MAX_TOTAL_BYTES: usize = 64 * 1024 * 1024;
 
     fn open_for_read(&self) -> std::result::Result<File, PersistenceError> {
+        let meta = std::fs::symlink_metadata(&self.path).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                PersistenceError::NotFound(self.id.clone())
+            } else {
+                PersistenceError::Corrupt {
+                    path: self.path.to_string_lossy().to_string(),
+                    reason: error.to_string(),
+                }
+            }
+        })?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err(PersistenceError::Corrupt {
+                path: self.path.to_string_lossy().to_string(),
+                reason: "refusing to read symlink or non-regular session log".to_string(),
+            });
+        }
         File::open(&self.path).map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
                 PersistenceError::NotFound(self.id.clone())
@@ -392,8 +423,21 @@ impl JsonlPersistence {
             return Ok(handle.clone());
         }
         let path = self.path_for(id);
-        if !path.exists() {
-            return Err(PersistenceError::NotFound(id.to_string()));
+        let meta = std::fs::symlink_metadata(&path).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                PersistenceError::NotFound(id.to_string())
+            } else {
+                PersistenceError::Corrupt {
+                    path: path.to_string_lossy().to_string(),
+                    reason: error.to_string(),
+                }
+            }
+        })?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err(PersistenceError::Corrupt {
+                path: path.to_string_lossy().to_string(),
+                reason: "refusing to open symlink or non-regular session log".to_string(),
+            });
         }
         let handle = JsonlSessionHandle {
             id: id.to_string(),
@@ -587,6 +631,47 @@ mod jsonl_hardening_tests {
             matches!(err, PersistenceError::Corrupt { .. }),
             "directory path must surface Corrupt, not NotFound: {err:?}"
         );
+
+        #[cfg(unix)]
+        {
+            let target = dir.join("outside.txt");
+            std::fs::write(
+                &target, "keep
+",
+            )
+            .unwrap();
+            let link_path = dir.join("linked.jsonl");
+            std::os::unix::fs::symlink(&target, &link_path).unwrap();
+
+            let store = JsonlPersistence::new(&dir);
+            assert!(matches!(
+                store.open("linked"),
+                Err(PersistenceError::Corrupt { .. })
+            ));
+            let linked_handle = JsonlSessionHandle {
+                id: "linked".to_string(),
+                path: link_path.clone(),
+                poisoned: Arc::new(AtomicBool::new(false)),
+            };
+            assert!(matches!(
+                linked_handle.read(),
+                Err(PersistenceError::Corrupt { .. })
+            ));
+            let event = LoggedSessionEvent {
+                seq: 1,
+                event_type: "note".to_string(),
+                data: serde_json::json!({}),
+            };
+            assert!(linked_handle.append(&event).is_err());
+            assert_eq!(
+                std::fs::read_to_string(&target).unwrap(),
+                "keep
+"
+            );
+            let _ = std::fs::remove_file(&link_path);
+            let _ = std::fs::remove_file(&target);
+        }
+
         let _ = std::fs::remove_dir(&dir);
     }
 }
