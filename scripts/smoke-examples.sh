@@ -3,6 +3,8 @@
 # Convention: every .rs directly under examples/ is a runnable smoke target.
 set -euo pipefail
 
+cd "$(dirname "$0")/.."
+
 mapfile -t examples < <(find examples -maxdepth 1 -name '*.rs' -exec basename {} .rs \; | sort)
 
 # A zero-target run is not a passing smoke gate: it means examples/ was
