@@ -72,6 +72,19 @@ impl CompactionAutomation {
         let Some(session) = self.sessions.get(session_id) else {
             return Ok(AutomationOutcome::Noop);
         };
+        if trigger == CompactionTrigger::ContextOverflow {
+            let retries = self
+                .state
+                .read()
+                .expect("compaction automation state poisoned")
+                .overflow_retries
+                .get(session_id)
+                .copied()
+                .unwrap_or(0);
+            if retries >= self.config.max_overflow_retries {
+                return Ok(AutomationOutcome::RetryLimit);
+            }
+        }
         // Phase 1: the engine gates ContextOverflow by the pressure threshold
         // too. Preserve that behavior and document it; phase 2 will let
         // overflow bypass the threshold.
@@ -88,10 +101,7 @@ impl CompactionAutomation {
                 .overflow_retries
                 .entry(session_id.to_string())
                 .or_insert(0);
-            if *retries >= self.config.max_overflow_retries {
-                return Ok(AutomationOutcome::RetryLimit);
-            }
-            *retries += 1;
+            *retries = retries.saturating_add(1);
         }
         // Persist the replacement as a user message tagged with the upstream
         // checkpoint source marker (compaction_checkpoint port).
@@ -110,10 +120,11 @@ impl CompactionAutomation {
                 }),
             );
         }
-        self.state
+        let mut state = self
+            .state
             .write()
-            .expect("compaction automation state poisoned")
-            .compactions += 1;
+            .expect("compaction automation state poisoned");
+        state.compactions = state.compactions.saturating_add(1);
         Ok(AutomationOutcome::Compacted {
             shadowed_events: result.shadowed_events,
             pressure: result.pressure,

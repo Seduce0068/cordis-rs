@@ -42,7 +42,7 @@ pub fn fold(
     state: serde_json::Value,
     event: &crate::services::sessions::SessionEvent,
 ) -> serde_json::Value {
-    let mut s = if state.is_null() {
+    let mut s = if !state.is_object() {
         empty_state()
     } else {
         state

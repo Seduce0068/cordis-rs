@@ -82,18 +82,38 @@ impl ToolResultPruner {
 
     /// Prune a single text value. Returns `None` when it is within budget.
     pub fn prune_text(&self, text: &str) -> Option<PrunedText> {
-        let points: Vec<char> = text.chars().collect();
-        let total = points.len();
+        // Fast path: UTF-8 byte length is an upper bound on char count.
+        if text.len() <= self.config.threshold_chars {
+            return None;
+        }
+        let total = text.chars().count();
         if total <= self.config.threshold_chars {
             return None;
         }
 
         let head = self.config.head_chars.min(total);
         let tail_start = total.saturating_sub(self.config.tail_chars).max(head);
-        let head_text: String = points[..head].iter().collect();
-        let tail_text: String = points[tail_start..].iter().collect();
+        let head_byte = text
+            .char_indices()
+            .nth(head)
+            .map_or(text.len(), |(idx, _)| idx);
+        let tail_chars = total.saturating_sub(tail_start);
+        let tail_byte = if tail_chars == 0 {
+            text.len()
+        } else {
+            text.char_indices()
+                .rev()
+                .nth(tail_chars - 1)
+                .map_or(text.len(), |(idx, _)| idx)
+        };
+        let head_text = &text[..head_byte];
+        let tail_text = &text[tail_byte..];
         let removed = tail_start.saturating_sub(head);
-        let rendered = format!("{head_text}{PRUNE_MARKER}{tail_text}");
+        let mut rendered =
+            String::with_capacity(head_text.len() + PRUNE_MARKER.len() + tail_text.len());
+        rendered.push_str(head_text);
+        rendered.push_str(PRUNE_MARKER);
+        rendered.push_str(tail_text);
         Some(PrunedText {
             text: rendered,
             removed_chars: removed,

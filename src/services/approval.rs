@@ -130,12 +130,11 @@ pub const AUDIT_DECIDED: &str = "approval/decided";
 const MAX_AUDIT_TEXT: usize = 256;
 
 fn audit_text(value: &str) -> String {
-    let sanitized: String = value.chars().filter(|ch| !ch.is_control()).collect();
-    if sanitized.chars().count() > MAX_AUDIT_TEXT {
-        sanitized.chars().take(MAX_AUDIT_TEXT).collect()
-    } else {
-        sanitized
-    }
+    value
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(MAX_AUDIT_TEXT)
+        .collect()
 }
 
 /// The shared approval seam.
@@ -365,5 +364,127 @@ mod tests {
             .expect("Never produces a denial, not an error");
         assert_eq!(outcome.decision, ApprovalDecision::Deny);
         assert_eq!(outcome.answerer.as_deref(), Some("policy:never"));
+
+        // Regression checks for audit_text, pruner, compaction, session_stats, and hooks_claude_code.
+        let huge = format!("\x00\x1b{}\n", "a".repeat(MAX_AUDIT_TEXT * 4));
+        let sanitized = audit_text(&huge);
+        assert_eq!(sanitized.chars().count(), MAX_AUDIT_TEXT);
+        assert!(!sanitized.chars().any(char::is_control));
+
+        let pruner =
+            crate::services::pruner::ToolResultPruner::new(crate::services::pruner::PrunerConfig {
+                head_chars: 4,
+                tail_chars: 3,
+                threshold_chars: 50,
+            })
+            .expect("valid pruner config");
+        assert!(pruner.prune_text("short").is_none());
+        let long = format!("HEAD{}TAIL", "é".repeat(60));
+        let pruned = pruner.prune_text(&long).expect("must prune over threshold");
+        assert!(pruned.text.starts_with("HEAD"));
+        assert!(pruned.text.ends_with("AIL"));
+        assert_eq!(pruned.removed_chars, 61);
+
+        assert!(
+            crate::services::compaction::CompactionEngine::new(
+                crate::services::compaction::CompactionConfig {
+                    pressure_threshold: f64::NAN,
+                    ..Default::default()
+                },
+                crate::services::token_meter::TokenMeter::new(100),
+            )
+            .is_err()
+        );
+        assert!(
+            crate::services::compaction::CompactionEngine::new(
+                crate::services::compaction::CompactionConfig {
+                    pressure_threshold: -0.1,
+                    ..Default::default()
+                },
+                crate::services::token_meter::TokenMeter::new(100),
+            )
+            .is_err()
+        );
+
+        let non_obj_state = crate::ports::session_stats::fold(
+            serde_json::json!(42),
+            &crate::services::sessions::SessionEvent {
+                seq: 1,
+                event_type: "step/start".to_string(),
+                data: serde_json::json!({ "turn": 1, "step": 1 }),
+            },
+        );
+        assert!(non_obj_state.is_object());
+        assert_eq!(non_obj_state["openStep"]["turn"], 1);
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        rt.block_on(async {
+            let ctx = crate::Context::root("hooks-claude-fail-closed");
+            crate::services::shell::provide(&ctx).await.unwrap();
+            crate::services::agents::provide(&ctx).await.unwrap();
+            crate::services::working_directory::provide(&ctx)
+                .await
+                .unwrap();
+            let bad_matcher_cfg = crate::ports::hooks_claude_code::HooksConfig {
+                hooks: vec![crate::ports::hooks_claude_code::HookEntry {
+                    event: crate::ports::hooks_claude_code::HookEvent::PreToolUse,
+                    matcher: Some("[unclosed".to_string()),
+                    command: "echo deny".to_string(),
+                }],
+                ..Default::default()
+            };
+            assert!(
+                crate::ports::hooks_claude_code::mount(&ctx, bad_matcher_cfg)
+                    .await
+                    .is_err()
+            );
+
+            let c_ctx = crate::Context::root("compaction-retry-limit");
+            let (sessions, _) = crate::services::sessions::provide(&c_ctx).await.unwrap();
+            let meter = crate::services::token_meter::TokenMeter::new(1);
+            crate::services::compaction::provide(&c_ctx, meter)
+                .await
+                .unwrap();
+            let auto = crate::ports::compaction_automation::mount(
+                &c_ctx,
+                crate::ports::compaction_automation::CompactionAutomationConfig {
+                    max_overflow_retries: 1,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            let sess = sessions.create(Some("s1".to_string()), None).unwrap();
+            sess.append("user/message", serde_json::json!({ "text": "hello world" }));
+            let first = auto
+                .drive(
+                    sess.id(),
+                    crate::services::compaction::CompactionTrigger::ContextOverflow,
+                )
+                .unwrap();
+            assert!(matches!(
+                first,
+                crate::ports::compaction_automation::AutomationOutcome::Compacted { .. }
+            ));
+            let events_before = sess.events().len();
+            let second = auto
+                .drive(
+                    sess.id(),
+                    crate::services::compaction::CompactionTrigger::ContextOverflow,
+                )
+                .unwrap();
+            assert_eq!(
+                second,
+                crate::ports::compaction_automation::AutomationOutcome::RetryLimit
+            );
+            assert_eq!(
+                sess.events().len(),
+                events_before,
+                "RetryLimit must not append a compaction/checkpoint event"
+            );
+        });
     }
 }
