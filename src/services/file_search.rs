@@ -206,7 +206,7 @@ fn index_dir(
                 continue;
             }
         };
-        if file_type.is_symlink() {
+        if file_type.is_symlink() || (!file_type.is_dir() && !file_type.is_file()) {
             continue;
         }
         let is_dir = file_type.is_dir();
@@ -252,6 +252,13 @@ mod tests {
             std::os::unix::fs::symlink(outside.join("secret.txt"), root.join("link_file.txt"))
                 .unwrap();
             std::os::unix::fs::symlink(&outside, root.join("link_dir")).unwrap();
+            let fifo_status = std::process::Command::new("mkfifo")
+                .arg(root.join("named_pipe"))
+                .status();
+            assert!(
+                fifo_status.is_ok_and(|s| s.success()),
+                "mkfifo should succeed on unix"
+            );
         }
 
         let search = WorkspaceFileSearch::new(&root, FileSearchConfig::default()).unwrap();
@@ -266,6 +273,7 @@ mod tests {
         assert!(!results.iter().any(|path| path.contains("link_file")));
         assert!(!results.iter().any(|path| path.contains("link_dir")));
         assert!(!results.iter().any(|path| path.contains("secret.txt")));
+        assert!(!results.iter().any(|path| path.contains("named_pipe")));
 
         let _ = std::fs::remove_dir_all(&base);
     }

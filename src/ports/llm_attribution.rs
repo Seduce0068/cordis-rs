@@ -75,13 +75,24 @@ pub fn is_product_token(value: &str) -> bool {
     }
 }
 
+fn sanitize_header_part(value: &str) -> String {
+    value.chars().filter(|ch| !ch.is_control()).collect()
+}
+
 /// Render `product/version (+url)` plus ` suffix` when present.
+/// Control characters are stripped from identity fields and `suffix` is
+/// appended only when it is a valid RFC 9110 product token, preventing
+/// CRLF/header injection when `AppIdentity` is constructed manually.
 pub fn user_agent(identity: &AppIdentity) -> String {
-    let base = format!(
-        "{}/{} (+{})",
-        identity.product, identity.version, identity.url
-    );
-    match &identity.suffix {
+    let product = sanitize_header_part(&identity.product);
+    let version = sanitize_header_part(&identity.version);
+    let url = sanitize_header_part(&identity.url);
+    let base = format!("{product}/{version} (+{url})");
+    match identity
+        .suffix
+        .as_deref()
+        .filter(|suffix| is_product_token(suffix))
+    {
         Some(suffix) => format!("{base} {suffix}"),
         None => base,
     }

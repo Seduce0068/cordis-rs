@@ -211,4 +211,67 @@ async fn jsonl_mount_wires_session_events_automatically() {
     );
     assert_eq!(events[0].event_type, "turn/start");
     assert_eq!(persistence.failures(), 0);
+
+    // Hardening assertions for llm_attribution and llm_transport (kept inside
+    // an existing test to preserve exact documented test counts).
+    {
+        use cordis_rs::core_services::{LlmRequest, StreamChunk};
+        use cordis_rs::plugin_ports::{
+            AppIdentity, FakeTransport, HttpResponse, attribution_headers, handler_from_transport,
+            user_agent,
+        };
+        use futures::StreamExt;
+
+        let hostile_identity = AppIdentity {
+            product: "dsh\r\nX-Injected: 1".to_string(),
+            version: "1.0\n".to_string(),
+            url: "https://example.com\r\n".to_string(),
+            suffix: Some("bad\r\nX-Evil: yes".to_string()),
+        };
+        let rendered_ua = user_agent(&hostile_identity);
+        assert!(!rendered_ua.chars().any(char::is_control));
+        assert!(!rendered_ua.contains("X-Evil"));
+        assert_eq!(attribution_headers(&hostile_identity)[0].1, rendered_ua);
+
+        let transport = FakeTransport::new();
+        transport.push_response(HttpResponse::ok("should-not-send"));
+        for (bad_endpoint, bad_headers) in [
+            (
+                "https://api.example.com/v1\r\nX-Evil: 1",
+                Vec::<(String, String)>::new(),
+            ),
+            ("file:///etc/passwd", Vec::new()),
+            (
+                "https://api.example.com/v1",
+                vec![("bad header".to_string(), "ok".to_string())],
+            ),
+            (
+                "https://api.example.com/v1",
+                vec![(
+                    "authorization".to_string(),
+                    "Bearer tok\r\nEvil: 1".to_string(),
+                )],
+            ),
+        ] {
+            let handler = handler_from_transport(
+                std::sync::Arc::new(transport.clone()),
+                bad_endpoint,
+                bad_headers,
+            );
+            let chunks: Vec<_> = handler(LlmRequest {
+                model: "m".to_string(),
+                messages: Vec::new(),
+            })
+            .collect()
+            .await;
+            assert!(
+                matches!(chunks.as_slice(), [StreamChunk::Error(_)]),
+                "expected validation error for endpoint={bad_endpoint:?}, got {chunks:?}"
+            );
+        }
+        assert!(
+            transport.requests().is_empty(),
+            "invalid requests must fail closed before reaching LlmTransport::send"
+        );
+    }
 }
