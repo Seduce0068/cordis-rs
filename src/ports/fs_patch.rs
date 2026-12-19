@@ -365,6 +365,9 @@ fn seek_sequence(lines: &[String], pattern: &[String], start: usize, eof: bool) 
         return None;
     }
     let last = lines.len() - pattern.len();
+    if start > last {
+        return None;
+    }
     let first = if eof { last } else { start };
     let passes: [fn(&str) -> String; 4] = [
         |value| value.to_string(),
@@ -423,12 +426,15 @@ pub fn apply_hunks(before: &str, hunks: &[PatchHunk]) -> ApplyHunksResult {
                 original.len() - 1
             } else {
                 original.len()
-            };
+            }
+            .max(line_index)
+            .min(original.len());
             replacements.push(Replacement {
                 start,
                 old_length: 0,
                 new_lines: hunk.new_lines.clone(),
             });
+            line_index = start;
             continue;
         }
 

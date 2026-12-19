@@ -77,32 +77,19 @@ fn score_term(term: &str, text: &str) -> u32 {
     if text.contains(term) {
         return 3;
     }
-    // Tier 2: fuzzy subsequence, starting at a word boundary only.
-    let chars: Vec<char> = text.chars().collect();
-    let term_chars: Vec<char> = term.chars().collect();
-    for start in 0..chars.len() {
-        if start > 0 && !chars[start - 1].is_whitespace() {
-            continue; // word-head only
-        }
-        let mut cursor = start;
-        let mut matched = true;
-        for wanted in &term_chars {
-            while cursor < chars.len() && chars[cursor] != *wanted {
-                cursor += 1;
+    // Tier 2: fuzzy subsequence. Any match starting at a later word boundary
+    // is also a subsequence from index 0, so a single O(N) scan with zero
+    // allocations produces the exact same result without O(W * N) rescanning.
+    let mut term_chars = term.chars();
+    if let Some(mut wanted) = term_chars.next() {
+        for ch in text.chars() {
+            if ch == wanted {
+                match term_chars.next() {
+                    Some(next) => wanted = next,
+                    None => return 2,
+                }
             }
-            if cursor == chars.len() {
-                matched = false;
-                break;
-            }
-            cursor += 1;
         }
-        if matched {
-            return 2;
-        }
-    }
-    // Tier 1: plain substring (already covered by tier 3 for normalized text).
-    if text.contains(term) {
-        return 1;
     }
     0
 }
