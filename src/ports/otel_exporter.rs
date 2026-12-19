@@ -20,17 +20,21 @@ pub const MAX_VALUE_LEN: usize = 1024;
 pub const MAX_SESSION_ID_LEN: usize = 256;
 const TRUNCATION_MARKER: &str = "…[truncated]";
 
-/// Character-based truncation (UTF-8 safe) with an idempotent marker: re-running
-/// redact_record on an already-truncated value must not stack markers.
+/// Character-based truncation (UTF-8 safe) that strictly enforces `max_chars`.
+/// Already-truncated values satisfy `chars.len() <= max_chars` and return
+/// unchanged, so re-running `redact_record` stays idempotent without allowing
+/// untrusted input to bypass the cap by appending `TRUNCATION_MARKER`.
 fn truncate_chars(value: &str, max_chars: usize) -> String {
     let mut chars: Vec<char> = value.chars().collect();
     if chars.len() <= max_chars {
         return value.to_string();
     }
-    if value.ends_with(TRUNCATION_MARKER) {
-        return value.to_string(); // already truncated
+    let marker_len = TRUNCATION_MARKER.chars().count();
+    if max_chars < marker_len {
+        chars.truncate(max_chars);
+        return chars.into_iter().collect();
     }
-    let budget = max_chars.saturating_sub(TRUNCATION_MARKER.chars().count());
+    let budget = max_chars - marker_len;
     chars.truncate(budget);
     let mut result: String = chars.into_iter().collect();
     result.push_str(TRUNCATION_MARKER);
@@ -207,4 +211,49 @@ pub fn otlp_payload_with_timestamps(
             }]
         }]
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncate_chars_strictly_enforces_small_limits() {
+        let marker_len = TRUNCATION_MARKER.chars().count();
+        for limit in 0..marker_len {
+            let out = truncate_chars("あいうえおかきくけこさしすせそ", limit);
+            assert_eq!(out.chars().count(), limit);
+        }
+    }
+
+    #[test]
+    fn truncate_chars_blocks_forged_marker_cap_bypass_and_is_idempotent() {
+        let forged = format!("{}{}", "x".repeat(500), TRUNCATION_MARKER);
+        let once = truncate_chars(&forged, 32);
+        assert_eq!(once.chars().count(), 32);
+        assert!(once.ends_with(TRUNCATION_MARKER));
+
+        let twice = truncate_chars(&once, 32);
+        assert_eq!(twice, once);
+    }
+
+    #[test]
+    fn redact_record_caps_forged_oversized_session_id_idempotently() {
+        let forged = format!(
+            "{}{}",
+            "s".repeat(MAX_SESSION_ID_LEN + 100),
+            TRUNCATION_MARKER
+        );
+        let rec = EventRecord {
+            name: "test.event".to_string(),
+            attributes: std::collections::HashMap::from([("session_id".to_string(), forged)]),
+            seq: 1,
+        };
+        let once = redact_record(&rec);
+        let sid = once.attributes.get("session_id").expect("session_id");
+        assert_eq!(sid.chars().count(), MAX_SESSION_ID_LEN);
+        assert!(sid.ends_with(TRUNCATION_MARKER));
+        let twice = redact_record(&once);
+        assert_eq!(twice, once);
+    }
 }
