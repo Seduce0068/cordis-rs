@@ -12,7 +12,7 @@ Cordis 互換プラグインランタイムの PoC です。
 DSH の公式プラグインはすべて MIT で、ソースは
 [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)
 の `packages/` に公開されています。プラグインを移植するには、その土台である
-Cordis（`vendor/cordis`、upstream `cordiverse/cordis` v4.0.0-rc.12）の
+Cordis（upstream `cordiverse/cordis` v4.0.0-rc.12、本リポジトリには vendoring していません）の
 サービスレジストリ・イベント・ライフサイクルを Rust 側で再現する必要があります。
 
 ## 実装したもの
