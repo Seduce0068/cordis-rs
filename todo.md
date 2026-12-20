@@ -30,7 +30,6 @@ status: current
 - [ ] **inject 宣言_port 4個が apply() 空で依存喪失時に service/tool が残存** — 根拠 `src/ports/goal_round_driver.rs:174-180`, `src/ports/compaction_automation.rs:150-156`, `src/ports/user_questions.rs:190-196`, `src/ports/sandbox_policy.rs:209-215` / R1-ST01 / 重大度 high / confirmed / 2026-11-21 設計判断: 完全移行は mount() -> Service シグネチャ変更を伴い呼び出し元多数を壊すため別 ADR 案件。require 化（R1 提案）は Runtime Proof で既存 fail-fast テストをハングさせることが判明し却下。user_questions/sandbox_policy は projection の has ガードで二重登録済み防止。
 - [x] **ゴーストファイバー検出ゲートが実コードパターンと一致せず CI を通過させる** — 2026-11-21 修正（生の Fiber::mount 戻り値破棄を検出、mount_retained は exact match で除外、self_test 追加、R1 指摘反映）。
 - [x] **workspace-write の境界検査がなく `..`・絶対パス・symlink で root 外へ書き込める** — 2026-12-04 修正（`SandboxRoots`/`check_write_path` を追加し canonicalize 後に writable root 配下を検証、middleware が `file_path`/`path`/`workdir` を検査、未解決は fail-closed、`..` は明示拒否、正常系・`..`・絶対パス・symlink・root 自身のテスト追加。shell 本文のパス解析は approval/backend 層の残課題）。
-
 - [x] **with_llm_timeout の timeout 後に Error チャンクを無限生成する** — 2026-11-19 修正（TimeoutState::Terminated、R4 レビュー反映）。
 - [x] **Session::append の seq 採番と Vec push が別ロックで並行順序が反転する** — 2026-11-19 修正（単一 Mutex の LogState に統合）。
 - [x] **JSONL read/read_recovered が seq/type のスキーマ不正をセンチネル値に変換して fail-open** — 2026-11-19 修正（decode_line で seq/type/data を厳密検証、RecoveryReport に reason 追加）。
@@ -74,7 +73,6 @@ status: current
 - [x] **EventLogReporter が max_events 超過を無音破棄し消失検知手段がない** — 2026-11-21 修正（dropped_events カウンタと dropped() アクセサを追加、R5-VU04 反映）。
 - [x] **破損 composition state が GUI で警告されず無効化設定が失われる** — 2026-11-21 修正（GUI を try_load() に統一、JSON 構文のみならスキーマ不正も検出、設定喪失を明示、R1 指摘反映）。
 - [x] **障害時トラブルシューティング / 復旧 runbook が存在しない** — 2026-11-21 修正（doc-create スキルの runbook テンプレートで docs/troubleshooting.md を作成、index / README からリンク、R5-VU06 反映）。
-
 - [x] **check-doc-counts.sh が ports 数を算出するだけでドキュメント検証していない** — 2026-11-19 修正（ports 検証と矛盾行ゼロ条件を追加、陳腐な 20/13 を更新）。
 - [x] **ローカル verify.sh と CI ゲートの clippy 引数・extra_gates が乖離** — 2026-11-19 修正（--locked、ゲート順、audit、check-no-unsafe、check-doc-counts を同期、R4 指摘反映）。
 - [x] **push_with がリスナー公開後に HookMeta を書き global 判定に競合窓** — 2026-11-19 修正（meta.insert を slot 挿入前に移動）。
@@ -118,7 +116,6 @@ status: current
 - [x] **README が mount_real_composition の動作を 2 箇所で矛盾説明** — 2026-11-21 修正（診断レポート化した実装に合わせ「6 エントリすべてを起動」を「port 存在分のみ起動＋failed/skipped 一覧」に修正、R2-FG04 反映）。
 - [x] **テスト用一時ディレクトリが PID 依存かつ手動削除で失敗時にゴミが残る** — 2026-11-21 修正（残り18箇所を TempDirGuard に横展開、`AsRef<Path>` / Deref で互換維持、3ファイルでガード定義を同期、R4-TQ09 反映）。
 - [x] **GUI README が実装と矛盾する旧パス・旧バージョン記述** — 2026-11-21 修正（状態パスを XDG state home 構成に、同期 tag を v0.255.0 に修正、R5-VU03 反映）。
-
 - [x] **!!js ブロックスカラーの本文が eprintln! で stderr にそのまま出力される** — 2026-11-21 削除（YAML 任意文字列の stderr 生書き／ログ注入リスクも解消）。
 - [x] **tokio の exact pin が dependencies と dev-dependencies で二重定義** — 2026-11-21 対応（feature union と pin 共有が意図的であることをコメント化、R1 指摘反映）。
 - [x] **smoke 対象 example が手動配列で実体と drift しうる** — 2026-11-21 修正（find -maxdepth 1 + basename + sort で動的検出、R1 指摘反映）。
@@ -127,7 +124,6 @@ status: current
 - [x] **YAML マッピングの重複キーが黙って上書きされる** — 2026-11-21 修正（entry レベルの重複を warnings に記録、last-wins 維持、R1 指摘反映）。
 - [x] **コメント除去とインデント正規化がブロックスカラー結合前に適用され式本文が変わる** — 2026-11-21 修正（Line.raw を追加し block scalar 本文は元行を参照、R1 指摘反映）。
 - [x] **SkillRegistry::catalog が provider 失敗を空カタログとして握り潰す** — 2026-11-21 修正（SkillCatalog::failures と SkillProviderFailure を追加、PartialEq は skills のみ比較、R1 指摘反映）。
-
 - [x] **サービス名 "tools" が ToolRegistry と TodoTools で衝突し文字列キー127箇所に散在** — 2026-11-21 修正（tool_todo 側を `TODO_TOOLS_SERVICE_NAME` = "todoTools" に改名、provide/inject/apply 3箇所同時、25箇所の require は不変、両順序共存テスト追加、R1 指摘反映）。
 - [x] **ToolRegistry::invoke 直呼びが approval ゲートを素通り** — 2026-11-22 判断（ゲート化せず現状維持。71件の invoke 直呼び互換を守り、pipeline.run() のみがゲートを通る旨を README に明記、R1 指摘反映）。
 - [ ] **job kill が状態反転のみで実プロセスを停止しない** — 根拠 `docs/ADR-002-tool-jobs-port-scope.md:30-31`, `src/services/jobs.rs:275-282` / R2-FG04 / 重大度 medium / confirmed（意図的差分だが停止経路なし）
@@ -145,7 +141,6 @@ status: current
 - [x] **session-query port が SQLite/FTS5 ではなく決定的インメモリ検索の差分が README に無い** — 2026-11-21 修正（安定性マトリクスに phase-1 行と FTS5 未実装を明記、R2-FG09 反映）。
 - [x] **v1.0.0 での旧名 alias 削除が未トラック（deprecated 7個）** — 2026-11-21 修正（ADR-005 に v1.0.0 削除チェックリストと検証手順を追加、R2-FG10 反映）。
 - [x] **クレート版数とリリースタグの記述が Cargo.toml / PROGRESS / ADR-001 で食い違う** — 2026-11-21 修正（PROGRESS/ADR-001 のタグ範囲を v0.261.0 に最新化、README に crate version 0.1.0 固定・タグは時系列マーカー方針を明記、R1-CF03 反映）。
-
 - [x] **tool_todo::mount が "sessionProjections" を core と同名で提供し二重登録で衝突** — 2026-11-22 修正（`TODO_PROJECTIONS_SERVICE_NAME` = "todoProjections" に改名、provide/inject/apply 3箇所同時、core 側不変、両順序共存テスト追加、R2 指摘反映）。
 - [x] **inject() が空なのに apply() で require() する port（tool_schedule / tool_exit_plan_mode）** — 2026-11-22 修正（両 port の inject() に依存名を宣言、回帰テスト追加、R2 指摘反映）。
 - [x] **SessionTitles::derive_from_messages が get→set 別ロックで LLM 生成タイトルを上書き** — 2026-11-22 修正（set_if_absent で単一 write guard の原子的挿入、回帰テスト追加、R2 指摘反映）。
@@ -162,7 +157,6 @@ status: current
 - [x] **verify.sh がリポジトリ直下を cwd 前提でスクリプト参照表記も混在** — 2026-11-22 修正（先頭で repo root に cd、全スクリプト参照を `bash scripts/...` に統一、別 cwd から全ゲート通過を検証、R3 指摘反映）。
 - [x] **CodexToolPayload が未使用で hook rewrite 相当が未接続（Claude と同じ ADR で扱う）** — 2026-11-22 一部修正（CodexToolPayload に Serialize を付与し tool_payload() が struct を構築、未使用シンボル解消。 rewritten input 相当の未接続は Claude/Codex 共通の phase-2 として残る）。
 - [x] **check-doc-counts.sh が core service 数（38）を検証しない** — 2026-11-22 修正（services モジュール数+messageFeedback を計算し3ドキュメントで照合、gate 通過、R3 指摘反映）。
-
 - [x] **PermissionPresets::register で追加したカスタム preset を switch できない** — 2026-11-22 修正（Preset::parse 失敗を Err ではなく preset=None として扱い spec の sandbox/approval を適用、公開型不変、回帰テスト追加、R1 指摘反映）。
 - [x] **RetryPolicy::error_code が任意テキストの3桁数字を HTTP ステータスとして誤抽出** — 2026-11-22 修正（HTTP/status/TIMEOUT ラベル直後の3桁のみ抽出、"retry in 500ms" 等は拒否、回帰テスト追加、R1 指摘反映）。
 - [x] **RetryPolicy::jitter_ratio に検証がなく不正値で busy retry になる** — 2026-11-22 修正（ratio を [0,1] にクランプ＋NaN 防御、jitter に 0.1 下限、回帰テスト追加、R3 指摘反映）。
@@ -177,7 +171,6 @@ status: current
 - [x] **公開ドキュメントにホスト固有絶対パスと非公開レポート参照が残存** — 2026-11-22 修正（runbook の cd を汎用記述に、README の非公開レポート参照を削除、R4-DC12 反映）。
 - [x] **examples が固定 /tmp パスを使用し smoke 並列実行で衝突しうる** — 2026-11-22 修正（3 example の固定 /tmp パスを PID+nanos 一意パスに変更、7 examples smoke 通過、R4 指摘反映）。
 - [x] **Shell の stdout/stderr 読み取りエラーが握り潰され不完全出力が成功として返る** — 2026-11-22 修正（read_to_end の Err を ShellError::Spawn として伝播。public enum 変更を避け既存バリアントを流用。エラー再現は OS パイプ破壊が必要で回帰テストは見送り、正常系テストで不変確認）。
-
 - [x] **LlmService の既定 provider を dispose 後も default 名が残り resolve(None) が失敗** — 2026-11-22 修正（disposer が既定 provider 削除時に default 名をクリア、回帰テスト追加、R5 指摘反映）。
 - [x] **TimeoutPolicyPlugin の inject("tools") と apply の require("toolPipeline") が不一致** — 2026-11-22 修正（inject を "toolPipeline" に変更、R2-ST02 と同種、回帰テスト追加、R5 指摘反映）。
 - [x] **CommandRegistry が同名コマンドを先着優先で保持し ToolRegistry と世代ルールが異なる** — 2026-11-22 修正（HashMap + 世代 id の最後登録優先に変更、古い disposer が新定義を消さない fencing、回帰テスト追加、R5 指摘反映）。
@@ -192,7 +185,6 @@ status: current
 - [x] **tool_goal の max_goal_rounds が u64→u32 無検証キャストで丸められる** — 2026-11-22 修正（u32::try_from で範囲外を InvalidArgs 拒否、回帰テスト追加、R6 指摘反映）。
 - [x] **hooks_claude_code の parse_config が数値設定を無検証で受け入れる** — 2026-11-22 修正（0 と usize 超过値を Err として拒否、回帰テスト追加、R6 指摘反映）。
 - [x] **session_turn_outline の turn 比較が u64→i64 キャストで順序を誤る** — 2026-11-22 修正（last_turn を `Option<u64>` にして u64 同士で比較、i64::MAX 超回帰テスト追加、R6 指摘反映）。
-
 - [x] **port の effect 解除が disposer エラーを握り潰し ADR-007/004 に違反** — 2026-11-22 修正（実測8箇所の on_dispose を `disposer.dispose().await` の直接伝播に統一、握り潰し箇所ゼロを確認、R7 指摘反映）。
 - [x] **config::validate が未宣言の config キーをサイレントに破棄し警告経路もない** — 2026-11-22 修正（validate_with_warnings 追加で既存 validate() 不変、MountReport.warnings に config: 前缀で集約、to_plugin は adapter 維持、回帰テスト2件、R1 指摘反映。runbook への警告の読み方追記は次案件）。
 - [x] **FieldSpec::with_default が既定値の型・範囲を検証せず不正スキーマを通す** — 2026-11-22 修正（既定値挿入経路で validate_value を通し型違反を Err 化、回帰テスト追加、R7 指摘反映）。
@@ -206,7 +198,6 @@ status: current
 - [x] **Cargo.toml の tokio features 説明コメントが actual feature 一覧と乖離** — 2026-11-22 修正（library 側 process/io-util を含む実 feature を反映、同期要旨を明記、R7 指摘反映）。
 - [x] **PROGRESS.md が status: current のまま 100 ラウンド・20 件の旧スナップショット** — 2026-11-22 修正（159 ラウンド・14 件・日付明記に更新、未着手数は todo.md を正とする記述に統一、R7 指摘反映）。
 - [x] **runbook に中国語混在の誤記（列举）** — 2026-11-22 修正（「列举」を「列挙」に修正、R7 指摘反映）。
-
 - [x] **with_llm_retry が Done を合成し枯渇ストリームを成功として返す** — 2026-11-22 修正（Done/Error 無しの枯渇時に Error を返し fail-closed、chain(Done) は LlmService::stream が Error で先に return するため維持、flaky テストに Done 追加＋回帰テスト、R1 指摘反映）。
 - [x] **PermissionPresets::register が組み込み preset 名を黙って上書きできる** — 2026-11-22 修正（try_register を追加して組み込み名を拒否、register は legacy last-write-wins を維持、回帰テスト追加、R8 指摘反映）。
 - [x] **RetryPolicy の遅延フィールドに下限がなく 0 で busy retry になる** — 2026-11-22 修正（backoff_ms の返り値に 1ms 下限、max_delay_ms=0 の回帰アサーション追加、R8 指摘反映）。
@@ -225,7 +216,6 @@ status: current
 - [x] **ADR-008 の「将来利用」棚卸しと alias 削除方針が現状と矛盾** — 2026-11-22 修正（sandbox_mode_fold / apply_goal_event を「利用あり」に更新、alias 削除方針の優先文書を明記、R8 指摘反映）。
 - [x] **README が非推奨 alias emit_detached を推奨** — 2026-11-22 修正（推奨 API を emit_spawn に変更、R8 指摘反映）。
 - [x] **doc-count ゲートが port/service の名前一覧を照合しない** — 2026-11-22 修正（ports/mod.rs と README port 一覧の双方向照合 gate を追加、漏れていた session-title-llm を追記、fail 動作を実証。service は module 名と service 名が 1:1 でないため既存件数 gate に委ね、R8 指摘反映）。
-
 - [x] **with_llm_timeout が total request deadline を持たない** — 2026-11-22 修正（with_llm_total_timeout を timeout_at で追加、既存 decorator 不変、定期チャンクでも発火する回帰テスト、R1 指摘反映）。
 - [x] **OTLP EventRecord に per-event 時刻が無く全イベント同一 timestamp** — 2026-11-22 修正（EventRecord 不変のまま ReporterState が (record, ms) を保持、events_with_timestamps と otlp_payload_with_timestamps を追加、otlp_payload は adapter 維持、回帰テスト、R1 指摘反映）。
 - [x] **approval audit pair（approval/asked + approval/decided）が未記録** — 2026-11-23 修正（provide_with_session / with_session を追加し Session に asked→decided を記録、asked_seq で対応付け、details は制御文字除去＋長さ制限、既存 provide/request 不変、回帰テスト、R1 指摘反映）。
@@ -243,7 +233,6 @@ status: current
 - [ ] **hooks updatedInput rewrite が未接続（select_tool_hooks 未使用）** — 根拠 `src/ports/hooks_codex.rs:81`, `todo.md:115,162` / R9-ST04 / 重大度 low / medium
 - [ ] **DeepSeek 実 HTTP が FakeTransport 依存で end-to-end 無い** — 根拠 `src/ports/llm_transport.rs:122`, `README.md:73` / R9-ST09 / 重大度 low / confirmed
 - [x] **同期 remove_service の generation 迂回（drain 非同期経路のみ修正済み）** — 2026-11-23 R9-DI01 と同時修正（generation sync API 追加）。
-
 - [x] **SessionStore::create が自動 ID 生成で next_id を二重インクリメント** — 2026-11-23 修正（auto ID 分岐のインクリメントを1回のみに、明示 id 指定時は従来どおり cursor 前進、連番の回帰テスト追加、R10 指摘反映）。
 - [x] **ScheduleService が Cancelled レコードを resume で復活させる** — 2026-11-23 修正（set_status に Cancelled 終端ガード、cancel→cancel は冪等として維持、ScheduleError::Cancelled が生成されるように、回帰テスト、R1 指摘反映）。
 - [x] **Subagent/Agent registry が世代 fencing 無しで古い disposer が新登録を消す** — 2026-11-23 修正（tools.rs の next_id + (id, value) パターンを Subagent/Agent factory registry へ移植、stale disposer は no-op、内部 get を .map(|(_, h)| h.clone()) に更新、回帰テスト、R1 指摘反映）。
@@ -261,7 +250,6 @@ status: current
 - [x] **lib.rs の deprecated alias 6個に since が欠ける** — 2026-11-23 修正（ADR-005 の方針「since は意図的に省略」に合わせ、唯一 since が付いていた1件を外して7件すべて統一、R10 指摘反映）。
 - [x] **ToolPipeline approval 既定 fail-open の根拠が ADR-004/012 で二重管理** — 2026-11-23 修正（ADR-004 を正本とし、ADR-012 と README を参照化。既存の振る舞いテスト tool_pipeline_require_approval_is_opt_in_fail_closed が fail-open を固定済みのため getter 追加は見送り、R1 指摘反映）。
 - [x] **README の LLM API 一覧に transport seam が欠ける** — 2026-11-23 修正（handler_from_transport / LlmTransport / with_llm_total_timeout を API 一覧に追加、R10 指摘反映）。
-
 - [x] **GoalRoundDriver::drive が write guard 保持中に session.append を呼ぶ** — 2026-11-23 修正（判定・competing リセット・round 採番・状態更新は guard 内、durable append のみ guard 外の2フェーズ化、observer から note_competing 再入デッドロック解消、タイムアウト付き回帰テスト、R1 指摘反映）。
 - [x] **MessageFeedback::put が read guard 保持中に session.append を呼ぶ** — 2026-11-23 修正（put / put_events とも Session を clone して state guard を drop してから操作、observer からの service 再入デッドロック解消、タイムアウト付き回帰テスト、R11 指摘反映）。
 - [x] **SessionStore::observe_all が write guard 保持中に session.observe を呼ぶ** — 2026-11-23 修正（store write guard 内で sessions を clone して guard を drop してから各 session.observe を呼ぶ、observer からの store 再入デッドロック解消、タイムアウト付き回帰テスト、R11 指摘反映）。
@@ -281,7 +269,6 @@ status: current
 - [x] **session_log_deepseek::DEFAULT_MAX_BYTES が re-export 漏れ** — 2026-11-23 修正（plugin_ports に re-export、回帰テスト追加、R11 指摘反映）。
 - [x] **FsErrorCode / AttachmentErrorCode の as_str が re-export 漏れ** — R6 Runtime Proof で誤検知と判定（impl のメソッドは型 re-export で呼べる、個別 re-export は不要）。
 - [x] **otel_exporter の batches / failures が re-export 漏れ** — R6 Runtime Proof で誤検知と判定（OTelExporter のメソッドは型 re-export で呼べる）。
-
 - [x] **tool_str_replace_editor::parse_range が符号付き end と 32bit 丸めを無検証** — 2026-11-23 修正（start / insert_line を usize::try_from、end を end_raw < -1 明示拒否＋try_from、-1 は末尾の既存契約維持、回帰テスト、R1 指摘反映）。
 - [x] **session_stats / tmux_context / time_context の u64 加算が overflow し得る** — 2026-11-23 修正（3箇所の加算を saturating_add に変更、u64::MAX で頭打ちし corrupt state で 0 に巻き戻らない契約を module doc 明記、回帰テスト、R1 指摘反映）。
 - [x] **session_turn_outline::outline の limit*2 が unchecked** — 2026-11-23 修正（preview の3箇所を saturating_mul(2) に、take を saturating_sub(1) に統一し巨大 limit での overflow を防止、R12 指摘反映）。
@@ -298,7 +285,6 @@ status: current
 - [x] **AgentLoop の module doc が max_steps 到達時の未処理 tool call を説明しない** — 2026-11-23 修正（R6 Runtime Proof で「未処理 call は無く各 step の tool call は実行済み」と確認し、その旨を doc 明記、R12 指摘反映）。
 - [x] **SessionQueryEngine::remove が index のみで SessionStore に触れないことを doc 未明記** — 2026-11-23 修正（index のみに影響し SessionStore は不変であることを doc 明記、R12 指摘反映）。
 - [x] **HookProtocol の matcher 不正時のログ有無が doc／テスト未固定** — 2026-11-23 修正（CompiledMatcher::Never のコンパイル失敗はサイレントで config load 時の matcher_diagnostic が診断を担う旨を doc 明記、既存 non-match テストで固定済み、R12 指摘反映）。
-
 - [x] **ToolResultPruner / CompactionEngine の設定加算が unchecked で巨大設定で panic** — 2026-11-23 修正（pruner は saturating + 明示 overflow 拒否で InvalidConfig、compaction は閾値オーバーフローを明示 Err、既定値は不変、回帰テスト、R1 指摘反映）。
 - [x] **LlmService::register の disposer が名前ベースで default 所有権が弱い** — 2026-11-23 修正（default を (provider_id, name) に変更、disposer は id 比較で自分が所有する default のみクリア、set_default(&str) は名前→id adapter として不変、回帰テスト、R1 指摘反映）。
 - [x] **AgentLoop::with_session の Session 共有（Arc）が doc 未明記** — 2026-11-23 修正（Session が Arc ハンドルで clone がログを共有し独立コピーでない旨を builder doc 明記、R13 指摘反映）。
@@ -316,7 +302,6 @@ status: current
 - [x] **ToolRegistry::names のソート契約が未テスト** — 根拠 `src/services/tools.rs:212-218` / R13-ST05 / 重大度 low / confirmed → 上記 R13-ST01/07 の回帰テストに統合して固定済み。
 - [x] **PluginInventory::list の宣言順保持が未テスト** — R6 Runtime Proof で誤検知と判定（既存 plugin_inventory_projects_composition_entries が宣言順 a,b と enabled override の両方を検証済み）。
 - [x] **generation-guard disposer の二重 dispose 冪等性が未テスト** — 2026-11-23 修正（ToolRegistry 側を R13-ST01 の回帰テストで固定。commands 側は同種実装で既存テストあり）。
-
 - [x] **Fiber refresh の dispose_effects 失敗で retiring=true / Unloading が残る** — 2026-11-23 修正（dispose 失敗時に retiring をクリアし Failed へ戻して Error::Plugin を伝播、正常系の Pending 遷移は不変、R1 指摘反映）。
 - [x] **Fiber::mount 失敗時に登録済み observer が解除されず蓄積** — R6 Runtime Proof で誤検知と判定（register_fiber は Arc::downgrade した Weak のみ登録、mount 失敗時は strong Arc が drop され strong_count()==0 となり dependent_fibers の retain で次回通知時に prune、蓄積なし）。修正不要。
 - [x] **FileSystem::write_text が create_dir_all 後の write 失敗で親ディレクトリを残す** — 2026-11-23 修正（既存の tmp+rename パターンを再利用し部分ファイルを防止、失敗時に新規作成した親を remove_dir で rollback（失敗は無視、remove_dir_all 不使用）、回帰テスト、R1 指摘反映）。
@@ -332,7 +317,6 @@ status: current
 - [x] **JobHandle::read の offset 範囲外挙動が doc/テスト未定義** — 2026-11-23 修正（範囲外 offset が clamp され空文字＋現在 end を返す挙動を doc 明記、usize::MAX で固定する回帰テスト追加、R14 指摘反映）。
 - [x] **RetryPolicy::should_retry の retry>=max_retries 境界が doc/テスト未固定** — 2026-11-23 修正（既存テストが retry=3=max_retries で Stop を固定済みと確認、doc に予算枯渇条件を明記、R14 指摘反映）。
 - [x] **EventObserver が append_with_seq で発火しない契約が未テスト** — 2026-11-23 修正（append は observer 発火、append_with_seq は発火しないことを対で固定する回帰テスト追加、JSONL restore の二重追記防止を担保、R14 指摘反映）。
-
 - [x] **rollback 修正が command_goal のみで同型 mount helper が未修正** — 2026-11-23 修正（command_feedback / tool_session_query / skill_filesystem の3 mount に command_goal と同じ Disposer rollback を横展開、provide_session_query / provide_skills に with_disposer を追加し既存 provide は adapter 維持、host 所有 service は対象外、R15 指摘反映）。
 - [x] **fs edit_text の previous 取得と reserve_version が別ロックで rollback 値が誤り得る** — 2026-11-23 修正（reserve_version が (previous, next) を単一 write guard 内で返すように変更、write_text / edit_text の両呼び出し側を更新し失敗時 rollback 値を原子的に確定、R15 指摘反映）。
 - [x] **fs write_text が version guard 無しで既存 version を直接上書き** — 2026-11-23 修正（write_text_checked を追加して expected_version を渡せるようにし、既存 write_text は unguarded adapter として維持、stale version 拒否の回帰テスト、R15 指摘反映）。
@@ -349,7 +333,6 @@ status: current
 - [x] **NativeToolExecutor::with_max_parallel(0) の 1 丸めが untested** — 2026-11-23 修正（with_max_parallel(0) でも echo ツール呼び出しが正常完了することを固定する回帰テスト追加、R15 指摘反映）。
 - [x] **MessageFeedbackConfig::max_note_bytes=0 の拒否時挙動が doc 未記載** — 2026-11-23 修正（new() が max_note_bytes=0 を fail-fast で拒否する旨を doc 明記、回帰テスト追加、R15 指摘反映）。
 - [x] **CompactionAutomationConfig の pressure_threshold > 1.0 / NaN 扱いが untested** — 2026-11-23 修正（mount 側の is_finite / (0,1] 検証は実装済みと Runtime Proof で確認、NaN / inf / 0 / -1 / 1.5 を拒否する境界テストを追加、R15 指摘の未テスト部分を反映）。
-
 - [x] **JsonlSessionHandle::append が poison helper を使わず Error::Other を返す（read と非対称）** — 2026-11-24 修正（append も check_not_poisoned() に統一し Domain("persistence") エラーを返す、エラー種別を固定する回帰テスト、R16 指摘反映）。
 - [x] **ToolResultPruner::new が MAX 近傍で head_tail + marker_len overflow** — 2026-11-24 修正（checked_add に変更し MAX ガードを吸収、MAX 近傍の回帰テスト追加、R16 指摘反映）。
 - [x] **fs write_seq が wrapping_add で一意性保証が方針と割れている** — 2026-11-24 修正（checked_add に変更し overflow 時に write sequence overflow エラー、version カウンタと fail-closed 方針を統一、R16 指摘反映）。
@@ -363,7 +346,6 @@ status: current
 - [x] **GPUI agent UI が ToolError 文字列 contains 判定で cordis-rs 文言変更に脆弱** — 2026-11-24 修正（cordis-rs が APPROVAL_DENIED_MARKER / PATH_ESCAPE_MARKER を公開し生成側も定数を使用、GPUI の assertion も同じ定数を参照、文言・エラー型は不変、R16 指摘反映）。R12-IV06 の構造化は別 ADR 案件。
 - [x] **GPUI に ToolOutput::is_error()==true の回帰テストが無い** — 2026-11-24 修正（ToolOutput::from_error が is_error()==true、通常出力が false を固定する回帰テスト追加、R16 指摘反映）。
 - [x] **GPUI schedule UI に Cancelled terminal の描画分岐が無い（要確認）** — R6 Runtime Proof で誤検知と判定（GPUI src/bin に schedule UI 自体が存在せず `ScheduleStatus` / `provide_schedule` 参照0件。描画分岐の有無を問う前提が成立しない。新規 schedule UI が必要なら別タスクとして起票）。
-
 - [x] **PlanMode::set / enter が空 session_id で panic（try_set のみ安全）** — 2026-11-24 修正（panic 条件を doc 明記、should_panic テストで契約固定、コード変更なし後方互換、R17 指摘反映）。
 - [x] **StorageHub::write が required_fields[0] を直接 index** — 2026-11-24 修正（first().cloned().unwrap_or_default() に変更し、ガード変更時に index out of bounds 化する脆さを除去、R17 指摘反映）。
 - [x] **OutputRing::append の drain が UTF-8 境界を越えて多バイト文字を lossy 化** — 2026-11-24 修正（drain 位置を UTF-8 境界まで前進、多バイト文字列で U+FFFD が出ない回帰テスト、R17 指摘反映）。
@@ -378,7 +360,6 @@ status: current
 - [x] **GPUI SwitchErrorKind::Service が preset エラーを含む境界が未固定** — 2026-11-24 処理（「Service が preset エラーを含む」は実装上 false で誤検知、残余の「分岐境界が未固定」を classify_error ヘルパー＋テストで固定、R17 指摘反映）。
 - [x] **WorkspaceRegistry archived の get=Some / attach=Err 非対称が doc 未明記** — 2026-11-24 修正（archived は表示用に get/list で返るが mutation は拒否する契約を doc 明記、既存テストに get=Some を追加固定、R17 指摘反映）。
 - [x] **LlmService::resolve(None) が default 未設定で None を返す分岐が未テスト** — 2026-11-24 修正（空 registry で resolve(None) / resolve(Some(missing)) が None を返す回帰テスト追加。provider 登録済み・default 未設定は register が自動 default 化するため到達不能、R17 指摘反映）。
-
 - [x] **TimeoutPolicy::default_timeout_ms の None 意味が service/port で食い違う** — R6 Runtime Proof で誤検知と判定（service の「no timeout」と port の「pass through」は同じ contract、単一の timeout_of に集約され port 側に独自既定なし、None/Some(0)→None は既存テスト固定済み）。
 - [x] **SessionQueryEngine::trace の 'in seq order' が seq 飛び時に保証されない** — R6 Runtime Proof で誤検知と判定（append_with_seq が seq <= next_seq を拒否し log.events は常に seq 単調、trace はそのまま clone するだけ。「seq order」は昇順の意味で連続の意味ではない、gap 単調は既存 restore テスト固定済み）。
 - [x] **GPUI resolve_patch_path の非 UTF-8 パス扱いが未定義** — R6 Runtime Proof で誤検知と判定（OsString を Path::new に直接渡し is_file チェック後そのまま返すロスレス経路、to_string_lossy 未使用、エラーは {:?} で escape 表示。非 UTF-8 は既に正しく扱われており、lossy 化を入れる提案は逆に有害）。
@@ -386,7 +367,7 @@ status: current
 - [x] **retry should_retry_message が error_code() を経由するか未固定** — 2026-11-24 修正（Runtime Proof で経由を確認し、ラベル付き HTTP コードは Retry／「retry in 500ms」は Stop を固定する回帰テスト追加、R18 指摘反映）。
 - [x] **PruneError::RemovalNotFound が生成箇所ゼロのデッド契約** — 2026-11-24 修正（reserved／現在は未 emit を doc 明記、バリアント削除による後方互換破壊は回避、R18 指摘反映）。
 - [x] **ApprovalError::Cancelled が生成箇所ゼロのデッド契約** — 2026-11-24 修正（reserved／現在は未 emit を doc 明記、バリアント削除による後方互換破壊は回避、R18 指摘反映）。
-- [x] **UserQuestionError の phase-2 予約4バリアントが code()/Display に漏れる** — 2026-11-24 修正（code()  containing は R2-ER06 の public code-set stability で意図的と確認、4バリアントに「never emitted / kept for stability」を doc 明記、既存 code 固定テストは不変、R18 指摘反映）。
+- [x] **UserQuestionError の phase-2 予約4バリアントが code()/Display に漏れる** — 2026-11-24 修正（code() containing は R2-ER06 の public code-set stability で意図的と確認、4バリアントに「never emitted / kept for stability」を doc 明記、既存 code 固定テストは不変、R18 指摘反映）。
 - [x] **ShellError の TimedOut 系が timeout_ms を Display で落とす** — 2026-11-24 修正（timeout_ms() getter を追加し構造化値として公開、Display 文言と retry 誤検出回避は不変、回帰テスト追加、R18 指摘反映）。
 - [x] **FsError の PartialEq が cause を無視する契約が doc 未明記** — 2026-11-24 修正（安定した分類フィールドのみで比較し cause は除外する意図を doc 明記、別 Arc インスタンスが等しい回帰テスト追加、R18 指摘反映）。
 - [x] **RawTodo::new が検証を to_todo_list に遅延する旨が doc 未明記** — 2026-11-24 修正（検証遅延の契約を doc 明記、不正値が constructor を通り to_todo_list で拒否される回帰テスト追加、R18 指摘反映）。
@@ -394,7 +375,6 @@ status: current
 - [x] **PresetSpec が pub フィールドで register が内容を検証しない** — 2026-11-24 修正（sandbox/approval は enum で型保証、label/description は optional メタデータで検証不要という設計を doc 明記、None の spec が通る回帰テスト追加、R18 指摘反映）。
 - [x] **TokenMeter::new が budget=0 を 1 に丸める意図が doc 未明記** — 2026-11-24 修正（0 → 1 の丸めが pressure を有限にし fail-closed にする意図を doc 明記、finite 性の回帰テスト追加、R18 指摘反映）。
 - [x] **acknowledge の doc 冒頭が実装と逆だった（DUAL3-02 修正済みの記録）** — R18-DUAL3-02 / 完了済み（2026-11-24、ドキュメント＋clamp テスト）
-
 - [x] **validate_refresh_interval が 0 を受理し毎ステップ注入になる** — 2026-11-24 修正（0 拒否はデフォルト設定の TimeContext 生成を壊すため却下、0 = 毎ステップ注入を doc 明記し回帰テスト追加、R19 指摘反映）。
 - [x] **TimeoutPolicy::check が timeout_of を再解決し 0ms メッセージを作り得る** — 2026-11-24 修正（budget を1回だけ解決して期限判定と報告値を一致させ、unwrap_or(0) の自己矛盾メッセージを排除、既存テスト不変、R19 指摘反映）。
 - [x] **shell with_timeout(0) が即タイムアウトになり hooks 側と非対称** — 2026-11-24 修正（run_with_timeout で timeout_ms=0 を InvalidCommand として構造化拒否、builder シグネチャと None/正数は不変、回帰テスト追加、R19 指摘反映）。
@@ -410,7 +390,6 @@ status: current
 - [x] **GPUI secret mask と OTLP redaction の大小文字扱いが非対称（要確認）** — R6 Runtime Proof で誤検知と判定（GPUI は denylist の大小無視、OTLP は allowlist の大小厳密で役割が逆。いずれも大小違いのキーを redact 側に倒し漏洩方向の非対称なし。case-insensitive 化は fail-open 化するため現状維持）。
 - [x] **user_questions の serde 必須フィールド契約が doc/テスト未固定** — 2026-11-24 修正（Option 以外のフィールドは deserialize 時に必須という契約を doc 明記、欠落時に Err となる回帰テスト追加、R19 指摘反映）。
 - [x] **ToolRegistry / CommandRegistry が空名を検証せず登録** — 2026-11-24 修正（ToolRegistry に try_register を追加し空名を拒否、既存 register は Disposer/last-write-wins 不変。CommandRegistry 側は CommandDefinition::new が既に construction 時に拒否しており誤検知気味であることを記録、R19 指摘反映）。
-
 - [x] **OTel channel_names の順序が doc 未明記（実装は Vec で決定的）** — 2026-11-24 修正（登録順である契約を doc 明記、複数 channel の順序を固定する回帰テスト追加、R20 指摘反映）。
 - [x] **SessionQueryEngine 再 index で古い Session ハンドルが divergence する** — R6 Runtime Proof で既に固定済みと判定（index は渡されたハンドルを保持するスナップショット、Session clone は inner を共有し append は反映、refresh は明示的な置換。index の doc と `session_query_index_is_a_snapshot_with_refresh_and_remove` テストが契約を表明済み）。
 - [x] **SystemPrompt::section の disposer が name のみで fencing 無し** — 2026-11-24 修正（private state に generation id を追加し disposer が id 一致時のみ削除、Tools/Commands と同じ fencing パターン、古い disposer の再実行で新しい section が消えない回帰テスト追加、R20 指摘反映）。
@@ -424,7 +403,6 @@ status: current
 - [x] **Answer が unknown fields を許す（upstream schema と非対称・要確認）** — 2026-11-24 修正（upstream 根拠がローカルに無く推測で後方互換を壊さないため deny_unknown_fields は却下、unknown fields ignored を doc 明記＋回帰テスト追加、R20 指摘反映）。
 - [x] **型付き Event の externally-tagged wire 形が未固定** — 2026-11-24 修正（enum payload が serde の externally tagged 形 `{"Variant":{...}}` で emit→decode 往復することを固定する回帰テスト追加、R20 指摘反映）。
 - [x] **GPUI entries toggle UI の state 再読込で未知キーの扱いが未固定** — 2026-11-24 修正（CompositionState は serde derive でなく手書きパースで未知 id も override として保持される契約を doc 明記＋回帰テスト追加。deny_unknown_fields は適用対象が無く将来 entry の設定保持も壊すため却下、R20 指摘反映）。
-
 - [x] **OutputRing が全バイト不正チャンクで retain_bytes を超えて捨てる** — 2026-11-24 修正（境界調整が全バイト不正で全件ドロップになる場合のみ U+FFFD を先頭に立てて損失を明示、通常の境界調整は R17-PN04 の挙動維持、回帰テスト追加、R21 指摘反映）。
 - [x] **JobRegistry::new が retain_bytes=0 の丸めを doc 未明記** — 2026-11-24 修正（max_concurrent>=1 / retain_bytes>=1024 の clamp と「0 は停止・保持なしを表せない」旨を new() の doc 明記、既存テストが clamp を固定済み、R21 指摘反映）。
 - [x] **EventLogOptions の validation スタイルが panic と Result で混在** — 2026-11-24 修正（try_with_max_counters / try_with_max_events を追加して既存 assert 版は adapter として維持、repo の try_ パターンに統一、回帰テスト追加、R21 指摘反映）。
@@ -442,25 +420,17 @@ status: current
 ## メモ
 
 - **残課題（2026-11-21、R1 指摘）**: ブロック本文の空行は tokenize がドロップするため、literal block の `"a\n\nb"` が `"a\nb"` になる。空行を残すと既存パーサ（parse_map/parse_seq の indent ループ）が壊れるリスクがあり、block 専用の元行保持など別設計が必要。裸の `#` と相対インデントは Line.raw により保持されるよう修正済み。
-
 - **残課題（2026-11-21、R1 指摘）**: `ScheduleError::Cancelled` は定義と Display のみで生成箇所がなく、`set_status()` に「cancelled な schedule は再開不可」ガードが無い。上流セマンティクスが cancel を終端とするなら別タスクで対応が必要。今回の失敗伝播では届かない。
-
 - **残課題（2026-11-21、R1 指摘）**: inject 名の intern pool には上限 512 を設定したが、`FunctionPlugin` / `PluginFactory` の `Vec<&'static str>` は変更していない。R1 が提案した `inject_owned` 局所解（`Plugin` に default メソッドを追加し Fiber が優先して読む）は今回見送り。動的に異なる名前を大量生成する host では将来対応が必要。
-
 - **残課題（2026-11-19、R1 指摘）**: `JsonlPersistence::create()` は `create_new()` 成功後に `state.handles` へ登録するが、その隙間で同じ id の `open()` が別ハンドルを登録し得る（両者が同じファイルへ append）。完全解消には `create_new()` と `handles.insert()` を単一の `state.write()` クリティカルセクションで覆う必要がある。今回は truncate 防止（R2-DI）に限定したため未対応。
-
 - **ゴール上限到達（2026-11-19、256 ラウンド）**: 本セッションの自律ループは上限に達した。残り未着手30件は次セッション以降の引き継ぎ。優先順位: (1) 高優先度の context/plugin 依存逆転・context/events 循環は設計変更を伴うため、まず ADR 化してから段階実装する。(2) 中優先度のうち限定範囲で安全なもの（型付き Event のスコープフィルタ無視、イベントレジストリの階層継承、!!js コメント正規化、YAML 重複キー等）から順に swarm-coding を継続する。(3) discovery 未レビュー分（swarm 出力切り詰め）の代替走査も未実施。
-
 - **却下（2026-11-19）**: 「Lifecycle setter に遷移検証を追加」— R4 レビューと Runtime Proof で確認。`plugin.rs` の refresh() は Unloading→Pending→Loading への復帰を正当経路として使い、Failed も終端ではない。単調性検証を入れると再ロード連鎖が死ぬ。ctx.lifecycle は fiber の guard/retiring が管理する真実の状態の観影であり、`From<u8>` の `_ => Failed` 丸めも fail-closed の安全網として機能しているため現状維持。
-
 - **R4 補足（2026-11-19）**: `remove()` は slot→meta 順のままなので、push との対称性が崩れる残余競合がある。完全解消には `snapshot_with_ids` が global 判定を一緒に返す設計（`SlotEntry { listener, options }` への統合）が必要。ADR-006 の「meta 別管理」判断の再検討材料として残す。
-
 - グローバルTODO: `~/.config/opencode/todo.md`（複数プロジェクト横断のタスク用）。
 - **swarm コンボ R6 集約（2026-11-19）**: `swarm-project-review` R1〜R5 の20エージェントから67件を取得。重複5件を統合、却下1件、speculative 1件を下記へ。
   - 却下: 「多数のポートが Fiber::mount_retained の戻り値を破棄」— `src/plugin.rs:126-141` を確認し `mount_retained` 自体が fiber を effect で保持しているため誤検知（ADR-007 準拠）。
   - speculative: 「単調増加カウンタの u64 オーバーフロー」— `src/context.rs:185`, `src/services/tools.rs:146`, `src/services/sessions.rs:37`。到達に極端な回数が必要で測定根拠なし。
   - **未レビュー**: workflow 出力がハーネス側で切り詰められ `swarm-todo-discovery` の全件（R1-ST〜R5-VU）を取得できなかった。同一情報を再取得しない原則により未調査として記録。次回 goal で該当範囲を代替走査すること。
-
 - **swarm コンボ R6 集約（2026-11-21、round 38）**: `swarm-project-review`（R1-R5: architecture/API/error-handling/boundary/input-validation/deps-exposure/observability/CI/testing/docs/UX）と `swarm-todo-discovery`（R1静的シグナル/R3テスト・依存/R5価値運用）の8エージェントから約60件を取得。重複統合（固定sleep、markdownlint、otlp redaction）、却下2件: (1) 「tokio exact pin を外す」— 前回 R1 で xattr 0.2.3 衝突判断済みのため既存判断維持、(2) 「16箇所の `let _ = mount_retained` がゴーストファイバー」— `src/plugin.rs:174-188` を確認し mount_retained 自体が effect で fiber を保持しておりアンロードは動作（既存却下維持）。ただし `tool_fs.rs:318-321` のコメント（Weak 保持のためハンドル必須）とは内部矛盾するため要判断として記録。**CI ゲートの `let _fiber` パターン不一致は事実**なので gate 改善を high で採用。speculative 1件（services→ports 非対称依存）はメモ留め。
 - **swarm コンボ R6 集約（2026-11-21、round 89）**: `swarm-project-review` R1（AR/CF/DR）と `swarm-todo-discovery` R1（ST/FG）の2エージェントから17件を取得。重複0件、却下0件、17件すべてを根拠 confirmed で `## 未着手` へ追記（子の重大度を reference として親が再判定: high2 / medium12 / low3）。並列2・深度1の制限プロファイル。R2〜R5 は同一情報の重複取得を避けるため省略し、R1 で打ち切る。
 - **swarm コンボ R6 集約（2026-11-22、round 102）**: `swarm-project-review` R1（AR/CF/DR）と `swarm-todo-discovery` R1（ST/FG/TQ/DC）の2エージェントから16件を取得。既知の hooks-claude-code 重複は Codex 側の未接続として整理して追記。root が path:line を Runtime Proof で確認し16件を `## 未着手` へ追記（high1 / medium10 / low5、すべて small/medium の実装容易性）。R2〜R5 は同一情報の重複取得を避け省略。

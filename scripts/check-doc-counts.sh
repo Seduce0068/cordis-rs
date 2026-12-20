@@ -77,12 +77,13 @@ for file in $(find tests -maxdepth 1 -name '*.rs' -printf '%f\n' | sort); do
     fail=1
   fi
 done
-for file in $(grep -oE 'tests/[A-Za-z0-9_-]+\.rs' README.md | sort -u); do
+while IFS= read -r file; do
+  [ -n "$file" ] || continue
   if [ ! -f "$file" ]; then
     echo "docs drift: README lists missing $file" >&2
     fail=1
   fi
-done
+done < <(grep -oE 'tests/[A-Za-z0-9_-]+\.rs' README.md | sort -u || true)
 
 # Verify the README example listing stays in sync with examples/*.rs
 # (swarm review R10-ST03). Check both directions like the tests listing.
@@ -93,12 +94,13 @@ for file in $(find examples -maxdepth 1 -name '*.rs' -printf '%f\n' | sort); do
     fail=1
   fi
 done
-for name in $(grep -oE 'cargo run --example [A-Za-z0-9_-]+' README.md | awk '{print $4}' | sort -u); do
+while IFS= read -r name; do
+  [ -n "$name" ] || continue
   if [ ! -f "examples/$name.rs" ]; then
     echo "docs drift: README lists missing example $name" >&2
     fail=1
   fi
-done
+done < <(grep -oE 'cargo run --example [A-Za-z0-9_-]+' README.md | awk '{print $4}' | sort -u || true)
 
 # Verify the README port/service name listings stay in sync with the
 # module declarations (swarm review R8-CI01). Port module names use snake_case
