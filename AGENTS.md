@@ -36,5 +36,9 @@ cargo clippy --all-targets --locked -- \
   -D warnings -A clippy::type_complexity -D clippy::undocumented_unsafe_blocks
 ```
 
+ローカルフックは pre-commit 経由で有効化する（`pre-commit install` と
+`pre-commit install --hook-type pre-push`）。`core.hooksPath=.githooks` は
+pre-commit 管理と衝突しローカル秘密ゲートを無効化するため設定しない。
+
 CI は `.github/workflows/ci.yml` から `Seduce0068/workflows`（`secret-gates.yml` /
 `rust-gates.yml`）へ委譲している。

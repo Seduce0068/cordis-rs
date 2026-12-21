@@ -1,4 +1,4 @@
-# Local pre-commit gate. Install once with `pre-commit install`.
+# Local pre-commit gate. Install with `pre-commit install`.
 # This can be bypassed with `git commit --no-verify`; CI runs Betterleaks over
 # the full history as the authoritative final gate (.github/workflows/ci.yml).
 # Betterleaks v1.10.1 is the primary hook; gitleaks is kept as an auxiliary one.
@@ -11,3 +11,16 @@ repos:
     rev: 4fb43823ef3d152d239e92d7d5cb04783b548062 # v8.28.0
     hooks:
       - id: gitleaks
+  # Enable with `pre-commit install --hook-type pre-push`. Do not set
+  # core.hooksPath=.githooks: it conflicts with pre-commit's hook management
+  # and disables the pre-commit secret gate above.
+  - repo: local
+    hooks:
+      - id: lint-pre-push
+        name: lint changed files (pre-push)
+        entry: .githooks/pre-push
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages:
+          - pre-push
