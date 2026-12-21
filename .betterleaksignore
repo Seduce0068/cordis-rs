@@ -1,2 +1,4 @@
 # False positive on redacted test fixture ("password": "REDACTED")
 17222bba707975ed959576c2b4bbbd79b5c4638e:tests/official_plugin_ports.rs:generic-password:3393
+# False positive on the same test fixture at the pre-split master tip.
+5344778da518a307f907289fbbfdc7bdae8140d7:tests/official_plugin_ports.rs:generic-password:3478
