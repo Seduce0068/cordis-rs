@@ -146,7 +146,14 @@ bash scripts/check-markdown.sh
 
 # シークレットスキャンは pre-commit が主軸、CI が最終ゲート（AGENTS.md §4）。
 # ローカルで有効化する場合（pre-commit 自体は要インストール）:
-#   pre-commit install
+#   pre-commit install                        # pre-commit: Betterleaks / gitleaks
+#   pre-commit install --hook-type pre-push   # pre-push: 変更ファイルの lint-pre-push
+# `.githooks/pre-push` は `.pre-commit-config.yaml` の local hook `lint-pre-push` として
+# 実行する。`core.hooksPath=.githooks` は設定しない（pre-commit のインストールを拒否し、
+# `.git/hooks/pre-commit` のローカル秘密ゲートを無効化するため）。
+# 一時スキップは `git push --no-verify` または `SKIP=lint-pre-push git push`。
+# ruff/biome/rumdl が未導入、または uv/bun のオフラインキャッシュに無い場合は警告して
+# スキップし、CI ゲートを正本とする。
 # CI の最終ゲートは Betterleaks 専用ジョブ（secret-scan）です。check-secrets.sh は gitleaks 未導入時にインストールを試行し、失敗した場合は終了コード 1 になります。Betterleaks は導入時のみ任意で実行されます。
 bash scripts/check-secrets.sh
 ```

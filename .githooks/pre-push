@@ -6,6 +6,10 @@ cd "$repo_root"
 
 ZERO_OID="0000000000000000000000000000000000000000"
 
+warn() {
+  printf '[pre-push] warning: %s\n' "$*" >&2
+}
+
 resolve_default_base() {
   local ref
   for ref in refs/remotes/origin/HEAD refs/remotes/origin/main refs/remotes/origin/master; do
@@ -23,32 +27,60 @@ collect_range() {
   git -c core.quotepath=false diff -z --name-only --diff-filter=ACMR "${base}..${head}"
 }
 
+collect_from_default_base() {
+  local head="$1"
+  local base_ref
+  local merge_base
+  if ! base_ref="$(resolve_default_base)"; then
+    warn "default base ref not found; skipping lint for $head"
+    return 0
+  fi
+  if ! merge_base="$(git merge-base "$base_ref" "$head" 2>/dev/null)"; then
+    warn "merge-base not found for $base_ref and $head; skipping lint"
+    return 0
+  fi
+  collect_range "$merge_base" "$head"
+}
+
 raw_list="$(mktemp)"
 trap 'rm -f "$raw_list"' EXIT
 
-if [ ! -t 0 ]; then
-  while read -r _local_ref local_oid _remote_ref remote_oid; do
-    [ -n "${local_oid:-}" ] || continue
-    if [ "$local_oid" = "$ZERO_OID" ]; then
-      continue
-    fi
-    if [ "$remote_oid" = "$ZERO_OID" ]; then
-      if base_ref="$(resolve_default_base)"; then
-        merge_base="$(git merge-base "$base_ref" "$local_oid" 2>/dev/null || true)"
-        if [ -n "$merge_base" ]; then
-          collect_range "$merge_base" "$local_oid" >>"$raw_list"
-        fi
-      fi
+if [ -n "${PRE_COMMIT:-}" ]; then
+  if [ -n "${PRE_COMMIT_FROM_REF:-}" ] && [ -n "${PRE_COMMIT_TO_REF:-}" ]; then
+    if git cat-file -e "${PRE_COMMIT_FROM_REF}^{commit}" 2>/dev/null && \
+       git cat-file -e "${PRE_COMMIT_TO_REF}^{commit}" 2>/dev/null; then
+      collect_range "$PRE_COMMIT_FROM_REF" "$PRE_COMMIT_TO_REF" >>"$raw_list"
     else
-      collect_range "$remote_oid" "$local_oid" >>"$raw_list"
+      warn "pre-commit ref is not available locally; skipping lint"
     fi
-  done
+  else
+    collect_from_default_base HEAD >>"$raw_list"
+  fi
 else
-  if base_ref="$(resolve_default_base)"; then
-    merge_base="$(git merge-base "$base_ref" HEAD 2>/dev/null || true)"
-    if [ -n "$merge_base" ]; then
-      collect_range "$merge_base" HEAD >>"$raw_list"
-    fi
+  read_refs=0
+  if [ ! -t 0 ]; then
+    while read -r _local_ref local_oid _remote_ref remote_oid; do
+      [ -n "${local_oid:-}" ] || continue
+      read_refs=$((read_refs + 1))
+      if [ "$local_oid" = "$ZERO_OID" ]; then
+        continue
+      fi
+      if ! git cat-file -e "${local_oid}^{commit}" 2>/dev/null; then
+        warn "local object $local_oid is not available; skipping lint"
+        continue
+      fi
+      if [ "${remote_oid:-}" = "$ZERO_OID" ]; then
+        collect_from_default_base "$local_oid" >>"$raw_list"
+      elif git cat-file -e "${remote_oid}^{commit}" 2>/dev/null; then
+        collect_range "$remote_oid" "$local_oid" >>"$raw_list"
+      else
+        warn "remote object $remote_oid is not available locally; using default base"
+        collect_from_default_base "$local_oid" >>"$raw_list"
+      fi
+    done
+  fi
+  if [ "$read_refs" -eq 0 ]; then
+    collect_from_default_base HEAD >>"$raw_list"
   fi
 fi
 
@@ -56,14 +88,29 @@ md_files=()
 py_files=()
 sh_files=()
 web_files=()
-declare -A seen=()
+seen_files=()
+seen_count=0
+md_count=0
+py_count=0
+sh_count=0
+web_count=0
 
 while IFS= read -r -d '' f; do
   [ -n "$f" ] || continue
-  if [ -n "${seen[$f]+x}" ]; then
+  is_seen=0
+  if [ "$seen_count" -gt 0 ]; then
+    for seen in "${seen_files[@]}"; do
+      if [ "$seen" = "$f" ]; then
+        is_seen=1
+        break
+      fi
+    done
+  fi
+  if [ "$is_seen" -eq 1 ]; then
     continue
   fi
-  seen["$f"]=1
+  seen_files[seen_count]="$f"
+  seen_count=$((seen_count + 1))
   case "$f" in
     vendor/*|node_modules/*|dist/*|target/*|*/vendor/*|*/node_modules/*|*/dist/*|*/target/*)
       continue
@@ -71,13 +118,26 @@ while IFS= read -r -d '' f; do
   esac
   [ -f "$f" ] || continue
   case "$f" in
-    *.md) md_files+=("$f") ;;
-    *.py) py_files+=("$f") ;;
-    *.sh|.githooks/*) sh_files+=("$f") ;;
-    *.js|*.mjs|*.cjs|*.jsx|*.ts|*.mts|*.cts|*.tsx|*.css) web_files+=("$f") ;;
+    *.md)
+      md_files[md_count]="$f"
+      md_count=$((md_count + 1))
+      ;;
+    *.py)
+      py_files[py_count]="$f"
+      py_count=$((py_count + 1))
+      ;;
+    *.sh|.githooks/*)
+      sh_files[sh_count]="$f"
+      sh_count=$((sh_count + 1))
+      ;;
+    *.js|*.mjs|*.cjs|*.jsx|*.ts|*.mts|*.cts|*.tsx|*.css)
+      web_files[web_count]="$f"
+      web_count=$((web_count + 1))
+      ;;
     *)
-      if head -c 64 "$f" 2>/dev/null | grep -qE '^#!.*\b(ba|da|a|k|z)?sh\b'; then
-        sh_files+=("$f")
+      if head -c 64 <"$f" 2>/dev/null | grep -qE '^#!.*\b(ba|da|a|k|z)?sh\b'; then
+        sh_files[sh_count]="$f"
+        sh_count=$((sh_count + 1))
       fi
       ;;
   esac
@@ -103,49 +163,73 @@ find_bunx() {
   fi
 }
 
-if [ "${#md_files[@]}" -gt 0 ]; then
-  rumdl_args=()
+run_uvx_package() {
+  local tool="$1"
+  shift
+  local uvx_bin
+  if ! uvx_bin="$(find_uvx)"; then
+    warn "$tool not found; skipping"
+    return 0
+  fi
+  if ! "$uvx_bin" --offline "$tool" --version >/dev/null 2>&1; then
+    warn "$tool is unavailable in the uv offline cache; skipping"
+    return 0
+  fi
+  "$uvx_bin" --offline "$tool" "$@"
+}
+
+run_bunx_package() {
+  local tool="$1"
+  shift
+  local bunx_bin
+  if ! bunx_bin="$(find_bunx)"; then
+    warn "$tool not found; skipping"
+    return 0
+  fi
+  if ! "$bunx_bin" --no-install "$tool" --version >/dev/null 2>&1; then
+    warn "$tool is unavailable in the bun offline cache; skipping"
+    return 0
+  fi
+  "$bunx_bin" --no-install "$tool" "$@"
+}
+
+if [ "$md_count" -gt 0 ]; then
+  rumdl_args=(check --no-code-block-tools --no-cache)
   if [ ! -f .rumdl.toml ] && [ ! -f rumdl.toml ] && \
      [ ! -f .markdownlint.json ] && [ ! -f .markdownlint.jsonc ] && \
      [ ! -f .markdownlint.yaml ] && [ ! -f .markdownlint.yml ]; then
-    rumdl_args=(--disable "MD013,MD024")
+    rumdl_args+=(--disable "MD013,MD024")
   fi
   if command -v rumdl >/dev/null 2>&1; then
-    rumdl check "${rumdl_args[@]}" -- "${md_files[@]}"
-  elif uvx_bin="$(find_uvx)"; then
-    "$uvx_bin" --offline rumdl check "${rumdl_args[@]}" -- "${md_files[@]}"
+    rumdl "${rumdl_args[@]}" -- "${md_files[@]}"
   else
-    echo "[pre-push] warning: rumdl not found; skipping" >&2
+    run_uvx_package rumdl "${rumdl_args[@]}" -- "${md_files[@]}"
   fi
 fi
 
-if [ "${#py_files[@]}" -gt 0 ]; then
+if [ "$py_count" -gt 0 ]; then
   if command -v ruff >/dev/null 2>&1; then
     ruff check -- "${py_files[@]}"
-  elif uvx_bin="$(find_uvx)"; then
-    "$uvx_bin" --offline ruff check -- "${py_files[@]}"
   else
-    echo "[pre-push] warning: ruff not found; skipping" >&2
+    run_uvx_package ruff check -- "${py_files[@]}"
   fi
 fi
 
-if [ "${#sh_files[@]}" -gt 0 ]; then
+if [ "$sh_count" -gt 0 ]; then
   for sf in "${sh_files[@]}"; do
-    bash -n "$sf"
+    bash -n -- "$sf"
   done
   if command -v shellcheck >/dev/null 2>&1; then
     shellcheck -- "${sh_files[@]}"
   else
-    echo "[pre-push] warning: shellcheck not found; skipping" >&2
+    warn "shellcheck not found; skipping"
   fi
 fi
 
-if [ "${#web_files[@]}" -gt 0 ]; then
+if [ "$web_count" -gt 0 ]; then
   if command -v biome >/dev/null 2>&1; then
-    biome lint -- "${web_files[@]}"
-  elif bunx_bin="$(find_bunx)"; then
-    "$bunx_bin" --no-install @biomejs/biome lint -- "${web_files[@]}"
+    biome lint --error-on-warnings -- "${web_files[@]}"
   else
-    echo "[pre-push] warning: biome not found; skipping" >&2
+    run_bunx_package @biomejs/biome lint --error-on-warnings -- "${web_files[@]}"
   fi
 fi
