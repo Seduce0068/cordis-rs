@@ -181,9 +181,9 @@ JSONL に永続化し、restore までを検証するデモです。
 権限フローを検証します（read-only / workspace-write は deny、
 danger-full-access は allow）。
 
-テストは `tests/cordis.rs`（ランタイム）、`tests/config_loader.rs`（Loader / `!!js`）、
-`tests/core_services.rs`（コアサービス・port）、`tests/official_plugin_port.rs`
-（`dsh-command-compact`）、`tests/official_plugin_ports.rs`（`command-goal` / `tool-todo` の
+テストは `tests/cordis.rs`（ランタイム）、`tests/config_loader/main.rs`（Loader / `!!js`）、
+`tests/core_services/main.rs`（コアサービス・port）、`tests/official_plugin_port.rs`
+（`dsh-command-compact`）、`tests/official_plugin_ports/main.rs`（`command-goal` / `tool-todo` の
 ローカル再現）、`tests/production_ports.rs`（本番 port の mount 検証）に分かれています
 （テスト 423 件（統合 395 ＋ unit 28））。
 

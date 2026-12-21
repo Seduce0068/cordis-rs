@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # CI gate: docs must report the exact number of #[test] attributes and ports.
-# Test count covers both integration tests (tests/*.rs) and unit tests in src/.
+# Test count covers both integration tests (tests/**/*.rs) and unit tests in src/.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-integration=$(grep -rhoE '#\[(tokio::)?test\]' tests/*.rs | wc -l | tr -d ' ')
+integration=$(grep -rhoE '#\[(tokio::)?test\]' tests --include='*.rs' | wc -l | tr -d ' ')
 unit=$(grep -rhoE '#\[(tokio::)?test\]' src/ --include='*.rs' | wc -l | tr -d ' ')
 tests=$((integration + unit))
 ports=$(find src/ports -maxdepth 1 -name '*.rs' ! -name 'mod.rs' | wc -l | tr -d ' ')
@@ -68,12 +68,13 @@ if [ "$listed" != "$tests" ]; then
   fail=1
 fi
 
-# Verify the README test-file listing stays in sync with tests/*.rs
+# Verify the README test-file listing stays in sync with tests entrypoints
 # (swarm review R7-CI05). Both directions are checked: a real file missing
 # from the docs, and a documented file that no longer exists.
-for file in $(find tests -maxdepth 1 -name '*.rs' -printf '%f\n' | sort); do
-  if ! grep -qF "tests/$file" README.md; then
-    echo "docs drift: README does not list tests/$file" >&2
+for file in $(find tests -maxdepth 1 -name '*.rs' -printf 'tests/%f\n' | sort; \
+  find tests -mindepth 2 -maxdepth 2 -name 'main.rs' -printf '%p\n' | sort); do
+  if ! grep -qF "$file" README.md; then
+    echo "docs drift: README does not list $file" >&2
     fail=1
   fi
 done
@@ -83,7 +84,7 @@ while IFS= read -r file; do
     echo "docs drift: README lists missing $file" >&2
     fail=1
   fi
-done < <(grep -oE 'tests/[A-Za-z0-9_-]+\.rs' README.md | sort -u || true)
+done < <(grep -oE 'tests/[A-Za-z0-9_-]+(/main)?\.rs' README.md | sort -u || true)
 
 # Verify the README example listing stays in sync with examples/*.rs
 # (swarm review R10-ST03). Check both directions like the tests listing.
