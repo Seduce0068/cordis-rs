@@ -134,6 +134,8 @@ pub fn handler_from_transport(
 ) -> crate::services::llm::StreamHandler {
     let endpoint = endpoint.into();
     Arc::new(move |request| {
+        use futures::StreamExt;
+
         let transport = transport.clone();
         let endpoint = endpoint.clone();
         let extra_headers = extra_headers.clone();
@@ -148,33 +150,39 @@ pub fn handler_from_transport(
                 }))
                 .collect::<Vec<_>>()
         );
-        Box::pin(futures::stream::once(async move {
-            if let Err(error) = validate_outbound_request(&endpoint, &extra_headers) {
-                return crate::services::llm::StreamChunk::Error(error);
-            }
-            // Merge caller headers (attribution + Authorization assembled by
-            // the host) with the endpoint path. The transport never sees a
-            // secret it did not receive via headers.
-            let mut req = HttpRequest::post(
-                endpoint,
-                serde_json::json!({
-                    "model": model,
-                    "messages": messages,
-                })
-                .to_string(),
-            );
-            req.headers.extend(extra_headers);
-            match transport.send(&req) {
-                Ok(response) if (200..300).contains(&response.status) => {
-                    crate::services::llm::StreamChunk::Text(response.body)
+        Box::pin(
+            futures::stream::once(async move {
+                if let Err(error) = validate_outbound_request(&endpoint, &extra_headers) {
+                    return vec![crate::services::llm::StreamChunk::Error(error)];
                 }
-                Ok(response) => crate::services::llm::StreamChunk::Error(format!(
-                    "HTTP {} {}",
-                    response.status, response.body
-                )),
-                Err(error) => crate::services::llm::StreamChunk::Error(error),
-            }
-        }))
+                // Merge caller headers (attribution + Authorization assembled by
+                // the host) with the endpoint path. The transport never sees a
+                // secret it did not receive via headers.
+                let mut req = HttpRequest::post(
+                    endpoint,
+                    serde_json::json!({
+                        "model": model,
+                        "messages": messages,
+                    })
+                    .to_string(),
+                );
+                req.headers.extend(extra_headers);
+                match transport.send(&req) {
+                    // A successful response must end with Done: LlmService::stream
+                    // treats a stream ending after Text as truncated and discards it.
+                    Ok(response) if (200..300).contains(&response.status) => vec![
+                        crate::services::llm::StreamChunk::Text(response.body),
+                        crate::services::llm::StreamChunk::Done,
+                    ],
+                    Ok(response) => vec![crate::services::llm::StreamChunk::Error(format!(
+                        "HTTP {} {}",
+                        response.status, response.body
+                    ))],
+                    Err(error) => vec![crate::services::llm::StreamChunk::Error(error)],
+                }
+            })
+            .flat_map(futures::stream::iter),
+        )
     })
 }
 
