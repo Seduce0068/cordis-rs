@@ -110,6 +110,36 @@ fn llm_transport_fake_records_wire_request_without_secrets() {
     let _: &dyn LlmTransport = &transport;
 }
 
+#[tokio::test]
+async fn llm_transport_stream_ends_with_done_and_succeeds() {
+    use cordis_rs::core_services::{LlmProvider, LlmRequest, provide_llm};
+    use cordis_rs::plugin_ports::{FakeTransport, HttpResponse, handler_from_transport};
+
+    let ctx = Context::root("llm-transport-done");
+    let llm = provide_llm(&ctx).await.unwrap();
+    let transport = FakeTransport::new();
+    transport.push_response(HttpResponse::ok("hello"));
+    let handler = handler_from_transport(
+        Arc::new(transport),
+        "http://127.0.0.1:1234/chat/completions",
+        Vec::new(),
+    );
+    llm.register(LlmProvider::new("transport", "m", handler));
+
+    let response = llm
+        .stream(
+            Some("transport"),
+            LlmRequest {
+                model: "m".to_string(),
+                messages: Vec::new(),
+            },
+        )
+        .await
+        .expect("a 200 transport response must end with Done and succeed");
+    assert_eq!(response.text, "hello");
+    assert_eq!(response.model, "m");
+}
+
 #[test]
 fn deepseek_transport_handler_sends_messages_and_redacts_key() {
     use cordis_rs::plugin_ports::{
