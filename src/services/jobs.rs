@@ -58,12 +58,18 @@ impl OutputRing {
             // would decode with U+FFFD forever (swarm review R17-PN04).
             // Advance past each invalid span via Utf8Error so worst-case
             // truncation stays O(N) rather than re-scanning the tail O(N^2).
+            // An incomplete sequence at the very end (`error_len` is `None`)
+            // is not invalid: the next chunk can complete it and `read()`
+            // decodes it lossily meanwhile, so keep the retained output
+            // instead of dropping all of it.
             while drop_count < total {
                 match std::str::from_utf8(&guard[drop_count..]) {
                     Ok(_) => break,
                     Err(err) => {
+                        let Some(invalid) = err.error_len() else {
+                            break;
+                        };
                         let valid = err.valid_up_to();
-                        let invalid = err.error_len().unwrap_or(total - drop_count - valid);
                         drop_count = drop_count
                             .saturating_add(valid.saturating_add(invalid).max(1))
                             .min(total);
