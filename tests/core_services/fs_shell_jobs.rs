@@ -285,7 +285,7 @@ async fn tool_bash_runs_foreground_and_background() {
     assert_eq!(text, "background");
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test]
 async fn tool_bash_background_invoke_returns_before_command_finishes() {
     use cordis_rs::core_services::{
         JobStatus, ToolExecContext, ToolOutput, provide_jobs, provide_shell, provide_tools,
