@@ -60,6 +60,56 @@ async fn compaction_triggers_on_pressure_and_appends_checkpoint() {
 }
 
 #[tokio::test]
+async fn compaction_does_not_refire_until_new_messages_arrive() {
+    use cordis_rs::core_services::{
+        CompactionConfig, CompactionEngine, CompactionTrigger, Session, TokenMeter,
+    };
+
+    let session = Session::new("compact-refire", None);
+    session.append("user/message", serde_json::json!({ "text": "abc" }));
+    session.append("assistant/message", serde_json::json!({ "text": "def" }));
+
+    let engine = CompactionEngine::new(
+        CompactionConfig {
+            pressure_threshold: 0.5,
+            head_chars: 2,
+            tail_chars: 2,
+        },
+        TokenMeter::new(1),
+    )
+    .unwrap();
+    let checkpoints = || {
+        session
+            .events()
+            .into_iter()
+            .filter(|event| event.event_type == "compaction/checkpoint")
+            .count()
+    };
+
+    let first = engine
+        .maybe_compact(&session, CompactionTrigger::Pressure)
+        .unwrap();
+    assert!(first.compacted);
+    assert_eq!(checkpoints(), 1);
+
+    // The checkpoint is not measured and does not remove events, so pressure
+    // stays over the threshold; no unshadowed message means no new checkpoint.
+    let second = engine
+        .maybe_compact(&session, CompactionTrigger::Pressure)
+        .unwrap();
+    assert!(second.pressure > 0.5);
+    assert!(!second.compacted);
+    assert_eq!(checkpoints(), 1);
+
+    session.append("user/message", serde_json::json!({ "text": "new" }));
+    let third = engine
+        .maybe_compact(&session, CompactionTrigger::Pressure)
+        .unwrap();
+    assert!(third.compacted);
+    assert_eq!(checkpoints(), 2);
+}
+
+#[tokio::test]
 async fn compaction_shortens_next_request_messages() {
     use cordis_rs::core_services::{
         AgentLoop, CompactionConfig, CompactionEngine, LlmRequest, Session, TokenMeter,
