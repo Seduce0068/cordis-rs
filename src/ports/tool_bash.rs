@@ -119,6 +119,26 @@ fn foreground_handler(shell: Shell, config: ToolBashConfig) -> ToolHandler {
     })
 }
 
+/// Run the command to completion and publish the result on the job handle.
+/// Blocking: async callers must offload it to the blocking pool.
+fn run_job(shell: &Shell, handle: &JobHandle, request: &ShellRequest) {
+    match shell.run(request) {
+        Ok(result) => {
+            handle.append(result.stdout.as_bytes());
+            handle.append(result.stderr.as_bytes());
+            handle.settle(if result.success {
+                JobStatus::Succeeded
+            } else {
+                JobStatus::Failed
+            });
+        }
+        Err(error) => {
+            handle.append(error.to_string().as_bytes());
+            handle.settle(JobStatus::Failed);
+        }
+    }
+}
+
 fn background_handler(shell: Shell, jobs: JobRegistry, config: ToolBashConfig) -> ToolHandler {
     Arc::new(move |args, exec| {
         let shell = shell.clone();
@@ -136,24 +156,19 @@ fn background_handler(shell: Shell, jobs: JobRegistry, config: ToolBashConfig) -
             if let Some(dir) = &input.workdir {
                 request = request.in_dir(dir);
             }
-            match shell.run(&request) {
-                Ok(result) => {
-                    handle.append(result.stdout.as_bytes());
-                    handle.append(result.stderr.as_bytes());
-                    handle.settle(if result.success {
-                        JobStatus::Succeeded
-                    } else {
-                        JobStatus::Failed
-                    });
-                }
-                Err(error) => {
-                    handle.append(error.to_string().as_bytes());
-                    handle.settle(JobStatus::Failed);
-                }
+            let job_id = handle.id();
+            if input.run_in_background {
+                let shell = shell.clone();
+                let handle = handle.clone();
+                // Shell::run blocks on Command::output(); keep it off the
+                // async worker so a current_thread runtime keeps running.
+                let _task = tokio::task::spawn_blocking(move || run_job(&shell, &handle, &request));
+            } else {
+                run_job(&shell, &handle, &request);
             }
             Ok(ToolOutput {
-                content: serde_json::json!({ "job_id": handle.id() }),
-                rendered: vec![format!("Started background job {}", handle.id())],
+                content: serde_json::json!({ "job_id": job_id }),
+                rendered: vec![format!("Started background job {job_id}")],
             })
         })
     })
