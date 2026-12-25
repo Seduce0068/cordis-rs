@@ -8,7 +8,7 @@
 
 use crate::Result;
 use crate::services::pruner::{PrunerConfig, ToolResultPruner};
-use crate::services::sessions::Session;
+use crate::services::sessions::{Session, SessionEvent};
 use crate::services::token_meter::{TokenMeasurement, TokenMeter};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +45,41 @@ impl CompactionResult {
             retain_tail: 0,
         }
     }
+}
+
+/// Latest seq covered by the newest compaction checkpoint. Checkpoints
+/// written before `shadowed_until_seq` existed still shadow everything up to
+/// their own seq.
+fn shadowed_until_seq(events: &[SessionEvent]) -> Option<u64> {
+    events
+        .iter()
+        .rev()
+        .find(|event| event.event_type == "compaction/checkpoint")
+        .map(|event| {
+            event
+                .data
+                .get("shadowed_until_seq")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(event.seq)
+        })
+}
+
+/// Whether a user/assistant message the newest checkpoint has not summarized
+/// yet exists. Compaction replacements are derived from a checkpoint and
+/// carry its source marker, so they are not fresh content.
+fn has_unshadowed_messages(events: &[SessionEvent]) -> bool {
+    let shadowed_until = shadowed_until_seq(events).unwrap_or(0);
+    events.iter().any(|event| {
+        event.seq > shadowed_until
+            && matches!(
+                event.event_type.as_str(),
+                "user/message" | "assistant/message"
+            )
+            && !event
+                .data
+                .get("source")
+                .is_some_and(crate::plugin_ports::is_compact_checkpoint_source)
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -122,10 +157,17 @@ impl CompactionEngine {
         session: &Session,
         trigger: CompactionTrigger,
     ) -> std::result::Result<CompactionResult, crate::Error> {
+        let events = session.events();
         let measurement = self.meter.measure(session);
         if trigger != CompactionTrigger::Manual
             && measurement.pressure < self.config.pressure_threshold
         {
+            return Ok(CompactionResult::blank(trigger, measurement.pressure));
+        }
+        // A checkpoint neither removes the events it shadows nor is measured
+        // by the meter, so pressure alone would re-fire on every step. Only
+        // compact again once unshadowed content exists.
+        if trigger != CompactionTrigger::Manual && !has_unshadowed_messages(&events) {
             return Ok(CompactionResult::blank(trigger, measurement.pressure));
         }
 
@@ -154,11 +196,13 @@ impl CompactionEngine {
         };
 
         let shadowed = measurement.message_count;
+        let shadowed_until_seq = events.last().map_or(0, |event| event.seq);
         session.append(
             "compaction/checkpoint",
             serde_json::json!({
                 "summary": summary,
                 "shadowed_events": shadowed,
+                "shadowed_until_seq": shadowed_until_seq,
                 "trigger": match trigger {
                     CompactionTrigger::Pressure => "pressure",
                     CompactionTrigger::ContextOverflow => "context-overflow",
