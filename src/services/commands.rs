@@ -112,7 +112,9 @@ pub struct CommandRegistry {
 impl CommandRegistry {
     pub fn register(&self, definition: CommandDefinition) -> Disposer {
         let state = self.state.clone();
-        let mut guard = state.write().expect("command registry poisoned");
+        let mut guard = state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let id = guard.next_id;
         guard.next_id += 1;
         let name = definition.name().to_string();
@@ -127,7 +129,9 @@ impl CommandRegistry {
         Disposer::new(move || {
             let state = state.clone();
             async move {
-                let mut guard = state.write().expect("command registry poisoned");
+                let mut guard = state
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if guard.commands.get(&name).map(|(current, _)| *current) == Some(id) {
                     guard.commands.remove(&name);
                 }
@@ -140,7 +144,7 @@ impl CommandRegistry {
         let mut names: Vec<String> = self
             .state
             .read()
-            .expect("command registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .commands
             .values()
             .map(|(_, definition)| definition.name().to_string())
@@ -154,7 +158,7 @@ impl CommandRegistry {
     pub fn description(&self, name: &str) -> Option<String> {
         self.state
             .read()
-            .expect("command registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .commands
             .get(name)
             .map(|(_, definition)| definition.description().to_string())
@@ -164,7 +168,7 @@ impl CommandRegistry {
         let handler = self
             .state
             .read()
-            .expect("command registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .commands
             .get(name)
             .map(|(_, definition)| definition.handler.clone());

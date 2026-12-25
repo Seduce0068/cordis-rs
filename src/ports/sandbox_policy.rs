@@ -153,7 +153,7 @@ impl SandboxPolicyService {
         let registered: Vec<PathBuf> = self
             .writable_roots
             .read()
-            .expect("writable roots poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .keys()
             .cloned()
             .collect();
@@ -182,7 +182,7 @@ impl SandboxPolicyService {
             let mut guard = self
                 .writable_roots
                 .write()
-                .expect("writable roots poisoned");
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             *guard.entry(root.clone()).or_insert(0) += 1;
         }
         let roots = self.writable_roots.clone();
@@ -193,7 +193,9 @@ impl SandboxPolicyService {
             let disposed = disposed.clone();
             async move {
                 if !disposed.swap(true, Ordering::SeqCst) {
-                    let mut guard = roots.write().expect("writable roots poisoned");
+                    let mut guard = roots
+                        .write()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     if let Some(count) = guard.get_mut(&root) {
                         *count -= 1;
                         if *count == 0 {

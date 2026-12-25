@@ -30,7 +30,7 @@ impl WorkingDirectory {
             .state
             .directories
             .write()
-            .expect("working directory poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard
             .entry(agent.to_string())
             .or_insert_with(|| initial.as_ref().to_path_buf())
@@ -48,7 +48,7 @@ impl WorkingDirectory {
             .state
             .directories
             .write()
-            .expect("working directory poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let current = guard
             .entry(agent.to_string())
             .or_insert_with(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/")));
@@ -65,7 +65,7 @@ impl WorkingDirectory {
         self.state
             .directories
             .read()
-            .expect("working directory poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(agent)
             .cloned()
     }

@@ -186,7 +186,10 @@ impl GoalStore {
     }
 
     fn commit(&self, event: GoalEvent) -> std::result::Result<(), GoalError> {
-        let mut state = self.state.write().expect("goal state poisoned");
+        let mut state = self
+            .state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Apply against a copy of just the goal fields, then swap on success:
         // validation errors leave the store unchanged (swarm review R14-RB09)
         // without deep-copying the whole event history (R15-AS07).
@@ -253,11 +256,19 @@ impl GoalStore {
     }
 
     pub fn get(&self) -> Option<Goal> {
-        self.state.read().expect("goal state poisoned").goal.clone()
+        self.state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .goal
+            .clone()
     }
 
     pub fn event_count(&self) -> usize {
-        self.state.read().expect("goal state poisoned").events.len()
+        self.state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .events
+            .len()
     }
 }
 

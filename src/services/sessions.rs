@@ -71,7 +71,11 @@ impl Session {
 
     pub fn append(&self, event_type: impl Into<String>, data: serde_json::Value) -> SessionEvent {
         let event = {
-            let mut log = self.inner.log.lock().expect("session log poisoned");
+            let mut log = self
+                .inner
+                .log
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             log.next_seq += 1;
             let event = SessionEvent {
                 seq: log.next_seq,
@@ -87,7 +91,7 @@ impl Session {
             .inner
             .observers
             .lock()
-            .expect("session observers poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         for observer in observers {
             observer(self.id(), &event);
@@ -101,7 +105,7 @@ impl Session {
         self.inner
             .observers
             .lock()
-            .expect("session observers poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(observer);
     }
 
@@ -115,7 +119,11 @@ impl Session {
         event_type: impl Into<String>,
         data: serde_json::Value,
     ) -> bool {
-        let mut log = self.inner.log.lock().expect("session log poisoned");
+        let mut log = self
+            .inner
+            .log
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if seq <= log.next_seq {
             return false;
         }
@@ -132,7 +140,7 @@ impl Session {
         self.inner
             .log
             .lock()
-            .expect("session log poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .events
             .clone()
     }
@@ -141,7 +149,7 @@ impl Session {
         self.inner
             .log
             .lock()
-            .expect("session log poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .next_seq
     }
 }
@@ -163,7 +171,10 @@ pub struct SessionStore {
 impl SessionStore {
     /// Create a session. An explicitly supplied id must be unique.
     pub fn create(&self, id: Option<String>, cwd: Option<String>) -> crate::Result<Session> {
-        let mut guard = self.state.write().expect("session store poisoned");
+        let mut guard = self
+            .state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let explicit = id.is_some();
         let id = id.unwrap_or_else(|| {
             loop {
@@ -194,7 +205,10 @@ impl SessionStore {
     /// Observe events appended to all current and future sessions.
     pub fn observe_all(&self, observer: Arc<EventObserver>) {
         let sessions = {
-            let mut guard = self.state.write().expect("session store poisoned");
+            let mut guard = self
+                .state
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             guard.observers.push(observer.clone());
             guard.sessions.clone()
         };
@@ -208,7 +222,7 @@ impl SessionStore {
     pub fn get(&self, id: &str) -> Option<Session> {
         self.state
             .read()
-            .expect("session store poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .sessions
             .iter()
             .find(|session| session.id() == id)
@@ -218,7 +232,7 @@ impl SessionStore {
     pub fn list(&self) -> Vec<Session> {
         self.state
             .read()
-            .expect("session store poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .sessions
             .clone()
     }
@@ -278,7 +292,10 @@ impl SessionProjectionRegistry {
     /// re-registered.
     pub fn register(&self, key: impl Into<String>, fold: ProjectionFold) -> Disposer {
         let key = key.into();
-        let mut guard = self.state.write().expect("session projections poisoned");
+        let mut guard = self
+            .state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.next_id += 1;
         let id = guard.next_id;
         if let Some(existing) = guard
@@ -297,7 +314,7 @@ impl SessionProjectionRegistry {
             async move {
                 state
                     .write()
-                    .expect("session projections poisoned")
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .entries
                     .retain(|(_, current_id, _)| *current_id != id);
                 Ok(())
@@ -308,7 +325,7 @@ impl SessionProjectionRegistry {
     pub fn has(&self, key: &str) -> bool {
         self.state
             .read()
-            .expect("session projections poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entries
             .iter()
             .any(|(current, _, _)| current == key)
@@ -320,7 +337,10 @@ impl SessionProjectionRegistry {
         // a fold that registers/unregisters a projection would otherwise
         // deadlock on this RwLock (swarm review R2-BV).
         let fold = {
-            let state = self.state.read().expect("session projections poisoned");
+            let state = self
+                .state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state
                 .entries
                 .iter()
@@ -358,7 +378,10 @@ impl CheckpointCursor {
         // Hold the cursor lock while taking the session snapshot so a
         // concurrent commit() cannot make us slice with a stale `written`
         // (swarm R2-BV TOCTOU).
-        let written = self.written.lock().expect("checkpoint cursor poisoned");
+        let written = self
+            .written
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let events = session.events();
         if *written >= events.len() {
             Vec::new()
@@ -369,18 +392,27 @@ impl CheckpointCursor {
 
     /// Advance the cursor by the number of events successfully persisted.
     pub fn commit(&self, count: usize) {
-        let mut written = self.written.lock().expect("checkpoint cursor poisoned");
+        let mut written = self
+            .written
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         *written = written.saturating_add(count);
     }
 
     pub fn written(&self) -> usize {
-        *self.written.lock().expect("checkpoint cursor poisoned")
+        *self
+            .written
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Persist the cursor so a restarted process resumes from the same event.
     pub fn save(&self, path: impl AsRef<std::path::Path>) -> crate::Result<()> {
         let path = path.as_ref();
-        let written = *self.written.lock().expect("checkpoint cursor poisoned");
+        let written = *self
+            .written
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let json = serde_json::json!({ "written": written });
 
         // Write to a sibling temp file and rename it into place. A crash

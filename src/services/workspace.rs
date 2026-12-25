@@ -60,7 +60,10 @@ impl WorkspaceRegistry {
         path: impl Into<String>,
     ) -> std::result::Result<WorkspaceRecord, WorkspaceError> {
         let id = id.into();
-        let mut guard = self.state.write().expect("workspace registry poisoned");
+        let mut guard = self
+            .state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let was_archived = match guard.records.get(&id) {
             Some(existing) if existing.archived => true,
             Some(_) => return Err(WorkspaceError::Duplicate(id)),
@@ -92,7 +95,7 @@ impl WorkspaceRegistry {
     pub fn get(&self, id: &str) -> Option<WorkspaceRecord> {
         self.state
             .read()
-            .expect("workspace registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .records
             .get(id)
             .cloned()
@@ -100,7 +103,10 @@ impl WorkspaceRegistry {
 
     /// List in durable registry order.
     pub fn list(&self) -> Vec<WorkspaceRecord> {
-        let guard = self.state.read().expect("workspace registry poisoned");
+        let guard = self
+            .state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard
             .order
             .iter()
@@ -117,7 +123,10 @@ impl WorkspaceRegistry {
         session_id: impl Into<String>,
     ) -> std::result::Result<WorkspaceRecord, WorkspaceError> {
         let session_id = session_id.into();
-        let mut guard = self.state.write().expect("workspace registry poisoned");
+        let mut guard = self
+            .state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let record = guard
             .records
             .get_mut(workspace_id)
@@ -139,7 +148,10 @@ impl WorkspaceRegistry {
     }
 
     pub fn archive(&self, id: &str) -> std::result::Result<(), WorkspaceError> {
-        let mut guard = self.state.write().expect("workspace registry poisoned");
+        let mut guard = self
+            .state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let record = guard
             .records
             .get_mut(id)

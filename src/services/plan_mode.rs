@@ -108,7 +108,10 @@ impl PlanMode {
         if session_id.trim().is_empty() {
             return Err(PlanModeError::EmptySessionId);
         }
-        let mut guard = self.state.write().expect("plan mode poisoned");
+        let mut guard = self
+            .state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.next_seq += 1;
         let event = PlanModeEvent {
             seq: guard.next_seq,
@@ -137,7 +140,7 @@ impl PlanMode {
     pub fn is_active(&self, session_id: &str) -> bool {
         self.state
             .read()
-            .expect("plan mode poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .logs
             .get(session_id)
             .and_then(|events| events.last())
@@ -148,7 +151,7 @@ impl PlanMode {
     pub fn trace(&self, session_id: &str) -> Vec<PlanModeEvent> {
         self.state
             .read()
-            .expect("plan mode poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .logs
             .get(session_id)
             .cloned()

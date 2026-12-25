@@ -109,7 +109,9 @@ pub struct LlmService {
 impl LlmService {
     pub fn register(&self, provider: LlmProvider) -> Disposer {
         let state = self.state.clone();
-        let mut guard = state.write().expect("llm registry poisoned");
+        let mut guard = state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let id = guard.next_id;
         guard.next_id += 1;
         if guard.default.is_none() {
@@ -121,7 +123,9 @@ impl LlmService {
         Disposer::new(move || {
             let state = state.clone();
             async move {
-                let mut guard = state.write().expect("llm registry poisoned");
+                let mut guard = state
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 guard.providers.retain(|(current, _)| *current != id);
                 // Own the default by provider id, not by name: a same-named
                 // newer registration must not be invalidated by this
@@ -135,7 +139,10 @@ impl LlmService {
     }
 
     pub fn set_default(&self, name: &str) -> bool {
-        let mut guard = self.state.write().expect("llm registry poisoned");
+        let mut guard = self
+            .state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Keep the public name-based API but resolve the id so ownership is
         // unambiguous (swarm review R13-OW02).
         if let Some((id, _)) = guard.providers.iter().find(|(_, p)| p.name() == name) {
@@ -153,7 +160,7 @@ impl LlmService {
     pub fn names(&self) -> Vec<String> {
         self.state
             .read()
-            .expect("llm registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .providers
             .iter()
             .map(|(_, p)| p.name().to_string())
@@ -162,7 +169,10 @@ impl LlmService {
 
     /// Resolve a provider by name, or the default one when `None`.
     pub fn resolve(&self, name: Option<&str>) -> Option<LlmProvider> {
-        let guard = self.state.read().expect("llm registry poisoned");
+        let guard = self
+            .state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let selected = name.or(guard.default.as_ref().map(|(_, n)| n.as_str()))?;
         guard
             .providers

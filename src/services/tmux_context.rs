@@ -85,12 +85,18 @@ impl TmuxContext {
     }
 
     pub fn should_inject(&self, current: &TmuxLocation) -> bool {
-        let guard = self.last.read().expect("tmux context poisoned");
+        let guard = self
+            .last
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         is_changed(guard.as_ref(), current)
     }
 
     pub fn mark_injected(&self, location: TmuxLocation) {
-        *self.last.write().expect("tmux context poisoned") = Some(location);
+        *self
+            .last
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(location);
     }
 }
 

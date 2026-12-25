@@ -76,7 +76,7 @@ impl CompactionAutomation {
             let retries = self
                 .state
                 .read()
-                .expect("compaction automation state poisoned")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .overflow_retries
                 .get(session_id)
                 .copied()
@@ -96,7 +96,7 @@ impl CompactionAutomation {
             let mut state = self
                 .state
                 .write()
-                .expect("compaction automation state poisoned");
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let retries = state
                 .overflow_retries
                 .entry(session_id.to_string())
@@ -123,7 +123,7 @@ impl CompactionAutomation {
         let mut state = self
             .state
             .write()
-            .expect("compaction automation state poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.compactions = state.compactions.saturating_add(1);
         Ok(AutomationOutcome::Compacted {
             shadowed_events: result.shadowed_events,

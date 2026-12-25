@@ -41,7 +41,7 @@ impl SessionQueryEngine {
     pub fn index(&self, session: Session) {
         self.state
             .write()
-            .expect("session query state poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .sessions
             .insert(session.id().to_string(), session);
     }
@@ -57,7 +57,7 @@ impl SessionQueryEngine {
     pub fn remove(&self, session_id: &str) -> bool {
         self.state
             .write()
-            .expect("session query state poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .sessions
             .remove(session_id)
             .is_some()
@@ -66,7 +66,7 @@ impl SessionQueryEngine {
     pub fn get(&self, session_id: &str) -> Option<Session> {
         self.state
             .read()
-            .expect("session query state poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .sessions
             .get(session_id)
             .cloned()
@@ -81,7 +81,10 @@ impl SessionQueryEngine {
 
     /// Filter events by exact type across all indexed sessions.
     pub fn filter(&self, event_type: &str) -> Vec<SessionHit> {
-        let guard = self.state.read().expect("session query state poisoned");
+        let guard = self
+            .state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut hits = Vec::new();
         for (session_id, session) in &guard.sessions {
             for event in session.events() {
@@ -112,7 +115,10 @@ impl SessionQueryEngine {
             return Vec::new();
         }
         let needle = query.to_lowercase();
-        let guard = self.state.read().expect("session query state poisoned");
+        let guard = self
+            .state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut hits = Vec::new();
         for (session_id, session) in &guard.sessions {
             for event in session.events() {
@@ -137,7 +143,7 @@ impl SessionQueryEngine {
     pub fn session_ids(&self) -> Vec<String> {
         self.state
             .read()
-            .expect("session query state poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .sessions
             .keys()
             .cloned()

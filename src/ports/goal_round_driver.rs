@@ -101,7 +101,10 @@ impl GoalRoundDriver {
         // Phase 1: decide and commit state under the lock. Round numbering and
         // competing reset must stay inside the critical section (R11-LC01).
         let action = {
-            let mut state = self.state.write().expect("goal driver state poisoned");
+            let mut state = self
+                .state
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if goal.status != GoalStatus::Active || state.blocked.contains(&goal_id) {
                 state.attempt = None;
                 DriveAction::Noop
@@ -194,7 +197,7 @@ impl GoalRoundDriver {
     pub fn note_competing(&self) {
         self.state
             .write()
-            .expect("goal driver state poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .competing = true;
     }
 }

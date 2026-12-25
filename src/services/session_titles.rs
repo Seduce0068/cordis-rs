@@ -33,7 +33,7 @@ impl SessionTitles {
         }
         self.state
             .write()
-            .expect("session titles poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .titles
             .insert(session_id.into(), trimmed.to_string());
     }
@@ -41,7 +41,7 @@ impl SessionTitles {
     pub fn get(&self, session_id: &str) -> Option<String> {
         self.state
             .read()
-            .expect("session titles poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .titles
             .get(session_id)
             .cloned()
@@ -54,7 +54,10 @@ impl SessionTitles {
         if trimmed.is_empty() {
             return false;
         }
-        let mut guard = self.state.write().expect("session titles poisoned");
+        let mut guard = self
+            .state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         match guard.titles.entry(session_id.to_string()) {
             std::collections::btree_map::Entry::Vacant(entry) => {
                 entry.insert(trimmed.to_string());
@@ -95,7 +98,7 @@ impl SessionTitles {
     pub fn list(&self) -> Vec<(String, String)> {
         self.state
             .read()
-            .expect("session titles poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .titles
             .iter()
             .map(|(id, title)| (id.clone(), title.clone()))

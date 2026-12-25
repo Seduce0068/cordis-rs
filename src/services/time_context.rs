@@ -83,7 +83,11 @@ impl TimeContext {
     /// Decide whether a sample should be injected at `now_ms`, honoring the
     /// refresh interval. First sample is always injected.
     pub fn should_inject(&self, now_ms: u64) -> bool {
-        match *self.last_injected_ms.read().expect("time context poisoned") {
+        match *self
+            .last_injected_ms
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
             None => true,
             Some(last) => now_ms.saturating_sub(last) >= self.config.refresh_interval_ms,
         }
@@ -94,7 +98,7 @@ impl TimeContext {
         *self
             .last_injected_ms
             .write()
-            .expect("time context poisoned") = Some(now_ms);
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(now_ms);
     }
 }
 

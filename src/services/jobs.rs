@@ -48,7 +48,10 @@ impl OutputRing {
     }
 
     fn append(&self, chunk: &[u8]) {
-        let mut guard = self.bytes.lock().expect("job output poisoned");
+        let mut guard = self
+            .bytes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.extend_from_slice(chunk);
         if guard.len() > self.retain_bytes {
             let total = guard.len();
@@ -88,7 +91,10 @@ impl OutputRing {
     }
 
     fn read(&self, offset: usize) -> (String, usize) {
-        let guard = self.bytes.lock().expect("job output poisoned");
+        let guard = self
+            .bytes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let start = offset.min(guard.len());
         let text = String::from_utf8_lossy(&guard[start..]).to_string();
         (text, guard.len())
@@ -114,15 +120,24 @@ pub struct JobHandle {
 
 impl JobHandle {
     pub fn id(&self) -> u64 {
-        self.record.read().expect("job record poisoned").id
+        self.record
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .id
     }
 
     pub fn status(&self) -> JobStatus {
-        self.record.read().expect("job record poisoned").status
+        self.record
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .status
     }
 
     pub fn append(&self, chunk: impl AsRef<[u8]>) {
-        let guard = self.record.read().expect("job record poisoned");
+        let guard = self
+            .record
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.ring.append(chunk.as_ref());
     }
 
@@ -130,7 +145,10 @@ impl JobHandle {
     /// end. An offset beyond the retained bytes is clamped, so it yields an
     /// empty string together with the current end (swarm review R14-ST04).
     pub fn read(&self, offset: usize) -> (String, usize) {
-        let guard = self.record.read().expect("job record poisoned");
+        let guard = self
+            .record
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.ring.read(offset)
     }
 
@@ -141,16 +159,25 @@ impl JobHandle {
     /// record, so no path holds both in opposing order.
     pub fn settle(&self, status: JobStatus) {
         let callback = {
-            let mut guard = self.record.write().expect("job record poisoned");
+            let mut guard = self
+                .record
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if guard.status.is_terminal() {
                 return;
             }
             guard.status = status;
             guard.on_settle.clone()
         };
-        let terminal = &self.record.read().expect("job record poisoned").terminal;
+        let terminal = &self
+            .record
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .terminal;
         let (lock, cvar) = &**terminal;
-        *lock.lock().expect("job terminal poisoned") = true;
+        *lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
         cvar.notify_all();
         if let Some(callback) = callback {
             callback(self.id(), status);
@@ -219,7 +246,10 @@ impl JobRegistry {
     /// Register a new running job. The returned handle is the producer's
     /// resource; observers use the id through this registry.
     pub fn start(&self, owner: Option<String>) -> std::result::Result<JobHandle, JobError> {
-        let mut guard = self.state.write().expect("job registry poisoned");
+        let mut guard = self
+            .state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if guard.max_concurrent > 0 {
             let active = guard
                 .jobs
@@ -227,7 +257,12 @@ impl JobRegistry {
                 .filter(|handle| {
                     let status = handle.status();
                     !status.is_terminal()
-                        && handle.record.read().expect("job record poisoned").owner == owner
+                        && handle
+                            .record
+                            .read()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .owner
+                            == owner
                 })
                 .count();
             if active >= guard.max_concurrent {
@@ -251,7 +286,7 @@ impl JobRegistry {
                     if let Some(state) = weak_state.upgrade() {
                         state
                             .write()
-                            .expect("job registry poisoned")
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .notices
                             .push((settled_id, status));
                     }
@@ -265,7 +300,10 @@ impl JobRegistry {
     /// Completion notices newer than the acknowledged cursor, without
     /// advancing it (swarm review R2-FG05).
     pub fn pending_notices(&self) -> Vec<(u64, JobStatus)> {
-        let guard = self.state.read().expect("job registry poisoned");
+        let guard = self
+            .state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.notices.iter().skip(guard.cursor).cloned().collect()
     }
 
@@ -274,7 +312,10 @@ impl JobRegistry {
     /// than being advanced, so the logical set of unread notices still shrinks
     /// monotonically (swarm review R11-RS01, R18-DUAL3-02).
     pub fn acknowledge(&self, through: usize) {
-        let mut guard = self.state.write().expect("job registry poisoned");
+        let mut guard = self
+            .state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let removed = through.min(guard.notices.len());
         guard.notices.drain(..removed);
         guard.cursor = 0;
@@ -283,7 +324,7 @@ impl JobRegistry {
     pub fn get(&self, id: u64) -> Option<JobHandle> {
         self.state
             .read()
-            .expect("job registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .jobs
             .get(&id)
             .cloned()
@@ -294,7 +335,7 @@ impl JobRegistry {
         let job_owner = handle
             .record
             .read()
-            .expect("job record poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .owner
             .clone();
         if let (Some(job_owner), Some(caller)) = (job_owner, caller)
@@ -310,7 +351,10 @@ impl JobRegistry {
 
     pub fn view(&self, id: u64, caller: Option<&str>) -> std::result::Result<JobView, JobError> {
         let handle = self.authorize(id, caller)?;
-        let record = handle.record.read().expect("job record poisoned");
+        let record = handle
+            .record
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         Ok(JobView {
             id: record.id,
             owner: record.owner.clone(),
@@ -323,14 +367,17 @@ impl JobRegistry {
         let handles: Vec<JobHandle> = self
             .state
             .read()
-            .expect("job registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .jobs
             .values()
             .cloned()
             .collect();
         let mut views = Vec::new();
         for handle in handles {
-            let record = handle.record.read().expect("job record poisoned");
+            let record = handle
+                .record
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let (Some(owner), Some(caller)) = (&record.owner, caller)
                 && owner != caller
             {
@@ -375,11 +422,16 @@ impl JobRegistry {
     ) -> std::result::Result<bool, JobError> {
         let handle = self.authorize(id, caller)?;
         let terminal = {
-            let record = handle.record.read().expect("job record poisoned");
+            let record = handle
+                .record
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             record.terminal.clone()
         };
         let (lock, cvar) = &*terminal;
-        let settled = lock.lock().expect("job terminal poisoned");
+        let settled = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if *settled {
             return Ok(true);
         }
@@ -392,7 +444,7 @@ impl JobRegistry {
                 std::time::Duration::from_millis(timeout_ms),
                 |done| !*done,
             )
-            .expect("job terminal poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         Ok(*guard && !timeout_result.timed_out())
     }
 }
@@ -401,4 +453,41 @@ pub async fn provide(ctx: &crate::Context) -> Result<JobRegistry> {
     let jobs = JobRegistry::new(10, 256 * 1024);
     ctx.provide("jobs", jobs.clone()).await?;
     Ok(jobs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn poisoned_job_locks_recover_without_panicking() {
+        let registry = JobRegistry::new(4, 1024);
+        let handle = registry.start(Some("owner".to_string())).unwrap();
+        let id = handle.id();
+
+        let record = Arc::clone(&handle.record);
+        let terminal = {
+            let guard = record.read().unwrap();
+            Arc::clone(&guard.terminal)
+        };
+        let _ = std::thread::spawn(move || {
+            let _guard = terminal.0.lock().unwrap();
+            panic!("intentional terminal poison");
+        })
+        .join();
+        let _ = std::thread::spawn(move || {
+            let _guard = record.write().unwrap();
+            panic!("intentional record poison");
+        })
+        .join();
+        assert!(handle.record.is_poisoned());
+
+        assert!(!registry.wait(id, Some("owner"), 1).unwrap());
+        handle.append(b"ok");
+        handle.settle(JobStatus::Succeeded);
+        assert!(registry.wait(id, Some("owner"), 50).unwrap());
+        let view = registry.view(id, Some("owner")).unwrap();
+        assert_eq!(view.status, JobStatus::Succeeded);
+        assert_eq!(view.output_len, 2);
+    }
 }

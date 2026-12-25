@@ -75,7 +75,7 @@ impl SubagentRegistry {
         if self
             .state
             .read()
-            .expect("subagent registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .providers
             .contains_key(&name)
         {
@@ -88,7 +88,9 @@ impl SubagentRegistry {
         let name = name.into();
         let state = self.state.clone();
         let id = {
-            let mut guard = state.write().expect("subagent registry poisoned");
+            let mut guard = state
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let id = guard.next_id;
             guard.next_id += 1;
             guard.providers.insert(name.clone(), (id, handler));
@@ -98,7 +100,9 @@ impl SubagentRegistry {
             let state = state.clone();
             let name = name.clone();
             async move {
-                let mut guard = state.write().expect("subagent registry poisoned");
+                let mut guard = state
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 // Stale disposers must not remove a newer registration
                 // (swarm review R10-IV03).
                 if guard.providers.get(&name).map(|(current, _)| *current) == Some(id) {
@@ -112,7 +116,7 @@ impl SubagentRegistry {
     pub fn names(&self) -> Vec<String> {
         self.state
             .read()
-            .expect("subagent registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .providers
             .keys()
             .cloned()
@@ -134,7 +138,7 @@ impl SubagentRegistry {
         let handler = self
             .state
             .read()
-            .expect("subagent registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .providers
             .get(provider)
             .map(|(_, handler)| handler.clone())

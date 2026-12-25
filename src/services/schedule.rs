@@ -85,7 +85,10 @@ impl ScheduleService {
         prompt: impl Into<String>,
         next_due_ms: u64,
     ) -> ScheduleRecord {
-        let mut guard = self.state.write().expect("schedule state poisoned");
+        let mut guard = self
+            .state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.next_id += 1;
         let record = ScheduleRecord {
             id: format!("sched-{}", guard.next_id),
@@ -101,7 +104,7 @@ impl ScheduleService {
     pub fn get(&self, id: &str) -> Option<ScheduleRecord> {
         self.state
             .read()
-            .expect("schedule state poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .records
             .get(id)
             .cloned()
@@ -110,7 +113,7 @@ impl ScheduleService {
     pub fn list(&self) -> Vec<ScheduleRecord> {
         self.state
             .read()
-            .expect("schedule state poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .records
             .values()
             .cloned()
@@ -122,7 +125,10 @@ impl ScheduleService {
         id: &str,
         status: ScheduleStatus,
     ) -> std::result::Result<ScheduleRecord, ScheduleError> {
-        let mut guard = self.state.write().expect("schedule state poisoned");
+        let mut guard = self
+            .state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let record = guard
             .records
             .get_mut(id)
@@ -162,7 +168,10 @@ impl ScheduleService {
     /// `now_ms` is a Unix epoch timestamp in milliseconds (swarm review
     /// R19-TM08).
     pub fn due(&self, now_ms: u64) -> Vec<ScheduleRecord> {
-        let guard = self.state.read().expect("schedule state poisoned");
+        let guard = self
+            .state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut due: Vec<_> = guard
             .records
             .values()

@@ -85,7 +85,10 @@ impl CredentialProvider {
     /// Replace the ambient environment for every clone sharing this provider,
     /// including one already registered in a context.
     pub fn set_env(&self, env: BTreeMap<String, String>) {
-        *self.env.write().expect("credentials env poisoned") = env;
+        *self
+            .env
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = env;
     }
 
     /// Store a non-empty value in the writable source.
@@ -100,7 +103,7 @@ impl CredentialProvider {
         }
         self.state
             .write()
-            .expect("credential state poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .store
             .insert(name, value);
         true
@@ -109,7 +112,7 @@ impl CredentialProvider {
     pub fn unset(&self, name: &str) {
         self.state
             .write()
-            .expect("credential state poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .store
             .remove(name);
     }
@@ -119,7 +122,7 @@ impl CredentialProvider {
         if let Some(value) = self
             .state
             .read()
-            .expect("credential state poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .store
             .get(&reference.name)
             .cloned()
@@ -132,7 +135,7 @@ impl CredentialProvider {
         }
         self.env
             .read()
-            .expect("credentials env poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&reference.name)
             .cloned()
             .filter(|v| !v.trim().is_empty())
