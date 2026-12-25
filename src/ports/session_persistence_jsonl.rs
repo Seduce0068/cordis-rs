@@ -112,11 +112,8 @@ impl JsonlSessionHandle {
                 return Err(Error::Other(error.to_string()));
             }
         }
-        let opened = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
-            .map_err(|error| Error::Other(error.to_string()));
+        let opened =
+            open_session_file(&self.path, true).map_err(|error| Error::Other(error.to_string()));
         let mut file = match opened {
             Ok(file) => file,
             Err(error) => {
@@ -194,7 +191,7 @@ impl JsonlSessionHandle {
                 reason: "refusing to read symlink or non-regular session log".to_string(),
             });
         }
-        File::open(&self.path).map_err(|error| {
+        open_session_file(&self.path, false).map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
                 PersistenceError::NotFound(self.id.clone())
             } else {
@@ -238,6 +235,32 @@ impl JsonlSessionHandle {
         }
         Ok(events)
     }
+}
+
+/// Open a session log for append or read access without following a symlink in
+/// the final path component, then verify the opened handle is a regular file.
+/// The callers' path-level check is only an early failure filter: a concurrent
+/// swap between that check and this open must not redirect I/O.
+fn open_session_file(path: &Path, append: bool) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    if append {
+        options.create(true).append(true);
+    } else {
+        options.read(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "session log is not a regular file",
+        ));
+    }
+    Ok(file)
 }
 
 /// Read one UTF-8 line from `reader` without allowing an unbounded line or file
@@ -672,6 +695,39 @@ mod jsonl_hardening_tests {
             let _ = std::fs::remove_file(&target);
         }
 
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn jsonl_open_refuses_symlink_present_at_open_time() {
+        let dir =
+            std::env::temp_dir().join(format!("cordis-jsonl-nofollow-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let target = dir.join("outside.txt");
+        std::fs::write(&target, "keep\n").unwrap();
+        let link_path = dir.join("sess.jsonl");
+        std::os::unix::fs::symlink(&target, &link_path).unwrap();
+
+        // The path check may have seen a regular file before the swap: the open
+        // itself must refuse the symlink instead of writing through it.
+        for append in [false, true] {
+            let err = open_session_file(&link_path, append).unwrap_err();
+            assert_eq!(
+                err.raw_os_error(),
+                Some(libc::ELOOP),
+                "append={append}: expected ELOOP, got {err:?}"
+            );
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep\n");
+        }
+
+        // A non-regular file that reached the open is rejected by the
+        // post-open handle metadata check.
+        let err = open_session_file(&dir, false).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+
+        let _ = std::fs::remove_file(&link_path);
+        let _ = std::fs::remove_file(&target);
         let _ = std::fs::remove_dir(&dir);
     }
 }

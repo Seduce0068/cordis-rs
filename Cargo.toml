@@ -19,6 +19,11 @@ thiserror = "2"
 url = "2"
 tokio = { version = "1.54", features = ["sync", "rt", "time", "process", "io-util"] }
 
+[target.'cfg(unix)'.dependencies]
+# O_NOFOLLOW for symlink-safe session-log opens (already in the dependency
+# graph through tokio/url; declared directly because we name it ourselves).
+libc = "0.2"
+
 [dev-dependencies]
 # Cargo unions features: the library needs sync/rt/time/process/io-util (Shell
 # uses tokio::process and io-util), while tests add macros and rt-multi-thread.
