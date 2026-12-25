@@ -826,7 +826,8 @@ async fn tool_schedule_declares_its_injected_dependencies() {
 
         let jobs = JobRegistry::new(4, 1024);
         let handle = jobs.start(None).unwrap();
-        // Valid prefix + invalid interior byte + valid ASCII tail (exceeds 1024 retain_bytes):
+        // (b) Valid prefix + invalid interior byte + valid ASCII tail (exceeds 1024
+        // retain_bytes): a real invalid span still advances the trim point.
         let mut payload = vec![b'a'; 2048];
         payload.push(0xFF);
         payload.extend_from_slice(b"ok");
@@ -835,13 +836,31 @@ async fn tool_schedule_declares_its_injected_dependencies() {
         assert_eq!(text, "ok");
         assert_eq!(len, 2);
 
-        // Large invalid-tail buffer must finish immediately without O(N^2) blowup.
+        // Large buffer ending in an incomplete sequence must finish immediately
+        // without O(N^2) blowup, keeping the retained output instead of losing it all.
         let handle_large = jobs.start(None).unwrap();
         let mut large = vec![b'x'; 65_536];
         large.push(0xC3); // truncated 2-byte UTF-8 sequence at very end
         handle_large.append(&large);
-        let (marker, _) = handle_large.read(0);
-        assert_eq!(marker, "\u{FFFD}");
+        let (marker, len) = handle_large.read(0);
+        assert_eq!(marker, format!("{}\u{FFFD}", "x".repeat(1023)));
+        assert_eq!(len, 1024);
+
+        // (a) 1024 retained bytes plus one incomplete byte: only the tail decodes
+        // as U+FFFD, the retained output survives.
+        let handle_tail = jobs.start(None).unwrap();
+        handle_tail.append(vec![b'y'; 1024]);
+        handle_tail.append([0xE3]); // first byte of a 3-byte character
+        let (partial, len) = handle_tail.read(0);
+        assert_eq!(partial, format!("{}\u{FFFD}", "y".repeat(1023)));
+        assert_eq!(len, 1024);
+
+        // (c) The next chunk completes the character instead of leaving a
+        // permanent U+FFFD.
+        handle_tail.append([0x81, 0x82]);
+        let (completed, len) = handle_tail.read(0);
+        assert_eq!(completed, format!("{}あ", "y".repeat(1021)));
+        assert_eq!(len, 1024);
     }
 
     // 2. TextSearchIndex subsequence matching handles large non-matching word lists linearly.

@@ -127,6 +127,43 @@ impl<'a> EventScopeView<'a> {
     }
 }
 
+/// Services and their disposer generations. Both maps share one lock so a
+/// stale disposer's generation check and removal happen in a single write
+/// guard; with separate locks a re-provide could slip in between and the old
+/// disposer would then remove the newer service by name (ghost-disposer
+/// guard, same fencing pattern as ToolRegistry::register).
+#[derive(Default)]
+struct ServiceRegistry {
+    entries: HashMap<String, Arc<dyn Any + Send + Sync>>,
+    generations: HashMap<String, u64>,
+}
+
+impl ServiceRegistry {
+    fn insert(&mut self, name: String, service: Arc<dyn Any + Send + Sync>, generation: u64) {
+        self.generations.insert(name.clone(), generation);
+        self.entries.insert(name, service);
+    }
+
+    fn remove(&mut self, name: &str) -> Option<Arc<dyn Any + Send + Sync>> {
+        self.generations.remove(name);
+        self.entries.remove(name)
+    }
+
+    /// Removes the entry only when `generation` is still the registered one.
+    /// The caller holds the write guard across the comparison and the removal,
+    /// so no registration can interleave between them.
+    fn remove_generation(
+        &mut self,
+        name: &str,
+        generation: u64,
+    ) -> Option<Arc<dyn Any + Send + Sync>> {
+        if self.generations.get(name).copied() != Some(generation) {
+            return None;
+        }
+        self.remove(name)
+    }
+}
+
 struct ContextInner {
     name: String,
     parent: Option<Context>,
@@ -134,11 +171,7 @@ struct ContextInner {
     /// Optional listener filter; `false` excludes a named event for this scope.
     event_filter: Option<EventFilter>,
     lifecycle: AtomicU8,
-    services: RwLock<HashMap<String, Arc<dyn Any + Send + Sync>>>,
-    /// Generation per service name. A disposer only removes an entry whose
-    /// generation still matches the one it was created for (ghost-disposer
-    /// guard, same fencing pattern as ToolRegistry::register).
-    service_generations: RwLock<HashMap<String, u64>>,
+    services: RwLock<ServiceRegistry>,
     next_service_generation: AtomicU64,
     events: EventRegistry,
     effects: Arc<Mutex<Vec<Disposer>>>,
@@ -177,8 +210,7 @@ impl Context {
                 isolated,
                 event_filter,
                 lifecycle: AtomicU8::new(Lifecycle::Pending as u8),
-                services: RwLock::new(HashMap::new()),
-                service_generations: RwLock::new(HashMap::new()),
+                services: RwLock::new(ServiceRegistry::default()),
                 next_service_generation: AtomicU64::new(1),
                 events: EventRegistry::default(),
                 effects: Arc::new(Mutex::new(Vec::new())),
@@ -367,25 +399,22 @@ impl Context {
         if name.trim().is_empty() {
             return Err(Error::Other("service name must not be empty".to_string()));
         }
-        let mut services = self
-            .inner
-            .services
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if services.contains_key(&name) {
-            return Err(Error::DuplicateService(name));
-        }
-        services.insert(name.clone(), Arc::new(service));
-        drop(services);
-        let generation = self
-            .inner
-            .next_service_generation
-            .fetch_add(1, Ordering::SeqCst);
-        self.inner
-            .service_generations
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(name.clone(), generation);
+        let generation = {
+            let mut services = self
+                .inner
+                .services
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if services.entries.contains_key(&name) {
+                return Err(Error::DuplicateService(name));
+            }
+            let generation = self
+                .inner
+                .next_service_generation
+                .fetch_add(1, Ordering::SeqCst);
+            services.insert(name.clone(), Arc::new(service), generation);
+            generation
+        };
         self.inner.service_added.notify_waiters();
         self.notify_fibers();
 
@@ -409,33 +438,27 @@ impl Context {
     /// `notify_waiters` runs before fiber refresh so `require_untyped`
     /// waiters wake first.
     fn drop_service_entry(&self, name: &str) {
-        self.inner
-            .services
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(name);
-        self.inner
-            .service_generations
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(name);
+        let removed = {
+            let mut services = self
+                .inner
+                .services
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            services.remove(name)
+        };
+        // Drop the value after the guard: a service destructor may re-enter
+        // the context, and running it under the registry lock would deadlock.
+        drop(removed);
         self.inner.service_added.notify_waiters();
     }
 
-    /// Remove a service only when its generation still matches. Returns
-    /// whether an entry was actually removed; stale disposers are no-ops.
+    /// Remove a service only when its generation still matches. The
+    /// comparison and removal share one write guard, so a re-provide cannot
+    /// interleave and be removed by this stale disposer.
     async fn remove_service_generation(&self, name: &str, generation: u64) -> Result<()> {
-        let current = self
-            .inner
-            .service_generations
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(name)
-            .copied();
-        if current != Some(generation) {
+        if !self.retire_service_generation(name, generation) {
             return Ok(());
         }
-        self.drop_service_entry(name);
         self.drain_dependent_fibers(name).await?;
         Ok(())
     }
@@ -444,19 +467,28 @@ impl Context {
     /// counterpart of `remove_service_generation`, for hosts that need the
     /// stale-disposer guard without an async boundary (swarm review R9-DI01).
     pub fn remove_service_generation_sync(&self, name: &str, generation: u64) -> Result<()> {
-        let current = self
-            .inner
-            .service_generations
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(name)
-            .copied();
-        if current != Some(generation) {
-            return Ok(());
+        if self.retire_service_generation(name, generation) {
+            self.notify_fibers();
         }
-        self.drop_service_entry(name);
-        self.notify_fibers();
         Ok(())
+    }
+
+    /// Atomic compare-and-remove for one generation. Returns whether the
+    /// entry was retired; the removed value is dropped after the guard.
+    fn retire_service_generation(&self, name: &str, generation: u64) -> bool {
+        let removed = {
+            let mut services = self
+                .inner
+                .services
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            services.remove_generation(name, generation)
+        };
+        let removed = removed.is_some();
+        if removed {
+            self.inner.service_added.notify_waiters();
+        }
+        removed
     }
 
     /// Remove a service synchronously. Dependent fibers are refreshed via
@@ -558,6 +590,7 @@ impl Context {
                 .services
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .entries
                 .get(name)
         {
             return Some(service.clone());
@@ -759,5 +792,126 @@ mod tests {
                 .snapshot::<crate::events::EmitListener<serde_json::Value>>(slot)
                 .is_empty()
         );
+    }
+
+    /// A service value is destroyed only after its generation has been
+    /// retired and the registry lock released, so a registration made at that
+    /// instant survives the in-flight disposer. With the old split locks the
+    /// value was dropped while its generation was still current and the
+    /// services lock was held: exactly the window in which a stale disposer
+    /// could remove a newer service by name.
+    #[tokio::test]
+    async fn in_flight_disposer_cannot_remove_a_service_registered_while_it_runs() {
+        #[derive(Default)]
+        struct ProbeLog {
+            lock_acquired: bool,
+            stale_generation_visible: bool,
+        }
+
+        // Test double: on destruction, register a newer generation only if the
+        // old one is already retired and the registry lock is free, recording
+        // what it observed so the ordering is asserted deterministically.
+        struct Reproviser {
+            inner: std::sync::Weak<ContextInner>,
+            log: Arc<Mutex<ProbeLog>>,
+        }
+
+        impl Drop for Reproviser {
+            fn drop(&mut self) {
+                let Some(inner) = self.inner.upgrade() else {
+                    return;
+                };
+                let mut log = self
+                    .log
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let Ok(mut registry) = inner.services.try_write() else {
+                    return;
+                };
+                log.lock_acquired = true;
+                log.stale_generation_visible = registry.generations.contains_key("svc");
+                if !log.stale_generation_visible {
+                    registry.insert("svc".to_string(), Arc::new(2u32), u64::MAX);
+                }
+            }
+        }
+
+        let ctx = Context::root("stale-disposer-interleaving");
+        let log = Arc::new(Mutex::new(ProbeLog::default()));
+        let first = ctx
+            .provide(
+                "svc",
+                Reproviser {
+                    inner: Arc::downgrade(&ctx.inner),
+                    log: log.clone(),
+                },
+            )
+            .await
+            .unwrap();
+        let stale_generation = ctx
+            .inner
+            .services
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .generations["svc"];
+
+        first.dispose().await.unwrap();
+
+        let observed = log
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(
+            observed.lock_acquired,
+            "service value was dropped while the registry lock was held"
+        );
+        assert!(
+            !observed.stale_generation_visible,
+            "service value was dropped before its generation was retired"
+        );
+        drop(observed);
+
+        // The newer registration made during the disposer survives, and the
+        // stale generation stays fenced afterwards.
+        ctx.remove_service_generation_sync("svc", stale_generation)
+            .unwrap();
+        assert_eq!(ctx.get::<u32>("svc").as_deref().copied(), Some(2));
+    }
+
+    #[tokio::test]
+    async fn stale_generation_removal_leaves_the_newer_entry_intact() {
+        let ctx = Context::root("stale-generation-fence");
+        let old = ctx.provide("svc", 1u32).await.unwrap();
+        let stale_generation = ctx
+            .inner
+            .services
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .generations["svc"];
+
+        ctx.remove_service("svc").unwrap();
+        let _new = ctx.provide("svc", 2u32).await.unwrap();
+        let current_generation = ctx
+            .inner
+            .services
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .generations["svc"];
+        assert_ne!(current_generation, stale_generation);
+
+        // Both removal paths must compare inside the registry lock and leave
+        // the newer service and its generation untouched.
+        old.dispose().await.unwrap();
+        ctx.remove_service_generation_sync("svc", stale_generation)
+            .unwrap();
+
+        let registry = ctx
+            .inner
+            .services
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(registry.generations.get("svc"), Some(&current_generation));
+        assert!(registry.entries.contains_key("svc"));
+        drop(registry);
+        assert_eq!(ctx.get::<u32>("svc").as_deref().copied(), Some(2));
     }
 }

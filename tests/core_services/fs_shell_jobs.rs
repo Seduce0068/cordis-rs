@@ -285,6 +285,59 @@ async fn tool_bash_runs_foreground_and_background() {
     assert_eq!(text, "background");
 }
 
+#[tokio::test]
+async fn tool_bash_background_invoke_returns_before_command_finishes() {
+    use cordis_rs::core_services::{
+        JobStatus, ToolExecContext, ToolOutput, provide_jobs, provide_shell, provide_tools,
+    };
+    use cordis_rs::plugin_ports::{ToolBashConfig, mount_tool_bash};
+
+    let ctx = Context::root("tool-bash-background-nonblocking");
+    let (registry, _) = provide_tools(&ctx).await.unwrap();
+    let shell = provide_shell(&ctx).await.unwrap();
+    let jobs = provide_jobs(&ctx).await.unwrap();
+    let _tools = mount_tool_bash(&ctx, shell, ToolBashConfig::default())
+        .await
+        .unwrap();
+
+    let started = std::time::Instant::now();
+    let output: ToolOutput = registry
+        .invoke(
+            "bash",
+            serde_json::json!({
+                "command": "sleep 1; printf done",
+                "run_in_background": true,
+            }),
+            ToolExecContext::agent("agent-1"),
+        )
+        .await
+        .unwrap();
+    let elapsed = started.elapsed();
+    let id = output.content["job_id"].as_u64().unwrap();
+    assert!(
+        elapsed < std::time::Duration::from_millis(100),
+        "background invoke blocked for {elapsed:?}"
+    );
+    assert_eq!(
+        jobs.view(id, Some("bash")).unwrap().status,
+        JobStatus::Running
+    );
+
+    let status = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let status = jobs.view(id, Some("bash")).unwrap().status;
+            if status.is_terminal() {
+                break status;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("background job did not settle within 5s");
+    assert_eq!(status, JobStatus::Succeeded);
+    assert_eq!(jobs.read(id, 0, Some("bash")).unwrap().0, "done");
+}
+
 #[test]
 #[cfg(unix)]
 fn scoped_fs_rejects_symlink_escape_even_when_target_missing() {
@@ -511,6 +564,7 @@ async fn tool_bash_background_job_owner_is_session_scoped() {
 
     // The owning session can view the job; another session cannot
     // (swarm review R2-FG06).
+    assert!(jobs.wait(id, Some("session-s1"), 5000).unwrap());
     assert_eq!(
         jobs.view(id, Some("session-s1")).unwrap().status,
         JobStatus::Succeeded

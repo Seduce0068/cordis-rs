@@ -185,7 +185,7 @@ danger-full-access は allow）。
 `tests/core_services/main.rs`（コアサービス・port）、`tests/official_plugin_port.rs`
 （`dsh-command-compact`）、`tests/official_plugin_ports/main.rs`（`command-goal` / `tool-todo` の
 ローカル再現）、`tests/production_ports.rs`（本番 port の mount 検証）に分かれています
-（テスト 425 件（統合 397 ＋ unit 28））。
+（テスト 429 件（統合 398 ＋ unit 31））。
 
 `mount_real_composition` は上流 `examples/fixtures/text-turn.cordis.yml`（上流 `snapshots/sdk/text-turn/cordis.yml` の同梱コピー） の
 6 エントリのうち port が存在するものだけを fiber として起動し、
