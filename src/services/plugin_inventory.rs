@@ -42,7 +42,7 @@ impl PluginInventory {
     pub fn set_composition(&self, composition: Composition) {
         self.state
             .write()
-            .expect("plugin inventory poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .composition = composition;
     }
 
@@ -50,13 +50,16 @@ impl PluginInventory {
     pub fn set_state(&self, state: CompositionState) {
         self.state
             .write()
-            .expect("plugin inventory poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .overrides = state;
     }
 
     /// Read the current entries. No runtime cache: reflects the latest state.
     pub fn list(&self) -> PluginInventorySnapshot {
-        let guard = self.state.read().expect("plugin inventory poisoned");
+        let guard = self
+            .state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let entries = guard
             .composition
             .entries

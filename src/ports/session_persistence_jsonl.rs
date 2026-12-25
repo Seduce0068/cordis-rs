@@ -430,7 +430,7 @@ impl JsonlPersistence {
         };
         self.state
             .write()
-            .expect("persistence state poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .handles
             .insert(handle.id().to_string(), handle.clone());
         Ok(handle)
@@ -441,7 +441,10 @@ impl JsonlPersistence {
         // Keep lookup, path check and insert in one critical section so two
         // concurrent open() calls cannot create separate handles for the same
         // file (swarm review R11-RS03).
-        let mut guard = self.state.write().expect("persistence state poisoned");
+        let mut guard = self
+            .state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(handle) = guard.handles.get(id) {
             return Ok(handle.clone());
         }
@@ -483,7 +486,7 @@ impl JsonlPersistence {
         let mut ids: std::collections::BTreeSet<String> = self
             .state
             .read()
-            .expect("persistence state poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .handles
             .keys()
             .cloned()
@@ -561,7 +564,7 @@ impl JsonlPersistence {
     pub fn close(&self, id: &str) {
         self.state
             .write()
-            .expect("persistence state poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .handles
             .remove(id);
     }

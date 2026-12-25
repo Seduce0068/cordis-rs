@@ -61,7 +61,9 @@ impl AgentRegistry {
         let name = name.into();
         let state = self.state.clone();
         let id = {
-            let mut guard = state.write().expect("agent registry poisoned");
+            let mut guard = state
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let id = guard.next_factory_id;
             guard.next_factory_id += 1;
             guard.factories.insert(name.clone(), (id, factory));
@@ -71,7 +73,9 @@ impl AgentRegistry {
             let state = state.clone();
             let name = name.clone();
             async move {
-                let mut guard = state.write().expect("agent registry poisoned");
+                let mut guard = state
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 // Stale disposers must not remove a newer registration
                 // (swarm review R10-IV03).
                 if guard.factories.get(&name).map(|(current, _)| *current) == Some(id) {
@@ -93,14 +97,17 @@ impl AgentRegistry {
         let factory = self
             .state
             .read()
-            .expect("agent registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .factories
             .get(factory)
             .map(|(_, handler)| handler.clone())
             .ok_or_else(|| AgentError::UnknownFactory(factory.to_string()))?;
         let mut record = factory(&id).map_err(|error| AgentError::NotFound(error.to_string()))?;
         record.session_id = id.clone();
-        let mut guard = self.state.write().expect("agent registry poisoned");
+        let mut guard = self
+            .state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if guard.agents.contains_key(&id) {
             return Err(AgentError::Duplicate(id));
         }
@@ -113,7 +120,9 @@ impl AgentRegistry {
         let id = record.id.clone();
         let state = self.state.clone();
         {
-            let mut guard = state.write().expect("agent registry poisoned");
+            let mut guard = state
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if guard.agents.contains_key(&id) {
                 return Err(AgentError::Duplicate(id));
             }
@@ -125,7 +134,7 @@ impl AgentRegistry {
             async move {
                 state
                     .write()
-                    .expect("agent registry poisoned")
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .agents
                     .remove(&id);
                 Ok(())
@@ -136,14 +145,17 @@ impl AgentRegistry {
     pub fn get(&self, id: &str) -> Option<AgentRecord> {
         self.state
             .read()
-            .expect("agent registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .agents
             .get(id)
             .cloned()
     }
 
     pub fn list(&self) -> Vec<AgentRecord> {
-        let guard = self.state.read().expect("agent registry poisoned");
+        let guard = self
+            .state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.agents.values().cloned().collect()
     }
 }

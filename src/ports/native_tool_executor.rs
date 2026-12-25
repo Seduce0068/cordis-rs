@@ -44,7 +44,10 @@ impl ExecutorSelector {
     /// is what an owner uses to clear only its own registration (swarm review
     /// R11-RS04).
     pub fn register_with_id(&self, executor: NativeToolExecutor) -> Option<u64> {
-        let mut guard = self.current.lock().expect("executor selector poisoned");
+        let mut guard = self
+            .current
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if guard.is_some() {
             return None;
         }
@@ -60,7 +63,10 @@ impl ExecutorSelector {
 
     /// Clear the current executor only when its generation matches `id`.
     pub fn clear_generation(&self, id: u64) -> bool {
-        let mut guard = self.current.lock().expect("executor selector poisoned");
+        let mut guard = self
+            .current
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if guard.as_ref().map(|current| current.id) != Some(id) {
             return false;
         }
@@ -71,12 +77,15 @@ impl ExecutorSelector {
     pub fn current(&self) -> Option<NativeToolExecutor> {
         self.current
             .lock()
-            .expect("executor selector poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 
     pub fn clear(&self) {
-        *self.current.lock().expect("executor selector poisoned") = None;
+        *self
+            .current
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 }
 

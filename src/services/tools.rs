@@ -201,7 +201,9 @@ impl ToolRegistry {
 
     pub fn register(&self, definition: ToolDefinition) -> Disposer {
         let state = self.state.clone();
-        let mut guard = state.write().expect("tool registry poisoned");
+        let mut guard = state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let id = guard.next_id;
         guard.next_id += 1;
         guard
@@ -213,7 +215,9 @@ impl ToolRegistry {
             let state = state.clone();
             let name = definition.name().to_string();
             async move {
-                let mut guard = state.write().expect("tool registry poisoned");
+                let mut guard = state
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if guard.tools.get(&name).map(|(id, _)| *id) == Some(id) {
                     guard.tools.remove(&name);
                 }
@@ -223,7 +227,10 @@ impl ToolRegistry {
     }
 
     pub fn names(&self) -> Vec<String> {
-        let guard = self.state.read().expect("tool registry poisoned");
+        let guard = self
+            .state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut names: Vec<_> = guard.tools.keys().cloned().collect();
         names.sort();
         names
@@ -232,7 +239,7 @@ impl ToolRegistry {
     pub fn get(&self, name: &str) -> Option<ToolDefinition> {
         self.state
             .read()
-            .expect("tool registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .tools
             .get(name)
             .map(|(_, definition)| definition.clone())
@@ -336,7 +343,10 @@ impl ToolPipeline {
     /// Install a fail-closed approval gate at the innermost execution point.
     /// With no answerer registered the request is denied (upstream default).
     pub fn with_approval(&self, approval: crate::services::approval::ApprovalService) {
-        self.state.write().expect("tool pipeline poisoned").approval = Some(approval);
+        self.state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .approval = Some(approval);
     }
 
     /// Re-enable fail-closed behavior after `allow_unapproved()`. The default
@@ -345,7 +355,7 @@ impl ToolPipeline {
     pub fn require_approval(&self) -> &Self {
         self.state
             .write()
-            .expect("tool pipeline poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .approval_required = true;
         self
     }
@@ -357,7 +367,7 @@ impl ToolPipeline {
     pub fn allow_unapproved(&self) -> &Self {
         self.state
             .write()
-            .expect("tool pipeline poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .approval_required = false;
         self
     }
@@ -397,7 +407,10 @@ impl ToolPipeline {
 
     /// Retry tool executions on retryable HTTP-style errors.
     pub fn with_retry(&self, retry: crate::services::retry::RetryPolicy) {
-        self.state.write().expect("tool pipeline poisoned").retry = Some(retry);
+        self.state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retry = Some(retry);
     }
 
     pub fn use_middleware(&self, hook: ToolMiddleware) -> Disposer {
@@ -405,7 +418,7 @@ impl ToolPipeline {
         let hook_ptr = hook.clone();
         state
             .write()
-            .expect("tool pipeline poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .middleware
             .push(hook);
         Disposer::new(move || {
@@ -413,7 +426,7 @@ impl ToolPipeline {
             async move {
                 state
                     .write()
-                    .expect("tool pipeline poisoned")
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .middleware
                     .retain(|current| !Arc::ptr_eq(current, &hook_ptr));
                 Ok(())
@@ -426,7 +439,7 @@ impl ToolPipeline {
         let hook_ptr = hook.clone();
         state
             .write()
-            .expect("tool pipeline poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .post
             .push(hook);
         Disposer::new(move || {
@@ -434,7 +447,7 @@ impl ToolPipeline {
             async move {
                 state
                     .write()
-                    .expect("tool pipeline poisoned")
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .post
                     .retain(|current| !Arc::ptr_eq(current, &hook_ptr));
                 Ok(())
@@ -452,18 +465,21 @@ impl ToolPipeline {
         let hooks = self
             .state
             .read()
-            .expect("tool pipeline poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .middleware
             .clone();
         let post = self
             .state
             .read()
-            .expect("tool pipeline poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .post
             .clone();
 
         let (approval, retry, approval_required) = {
-            let state = self.state.read().expect("tool pipeline poisoned");
+            let state = self
+                .state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             (
                 state.approval.clone(),
                 state.retry.clone(),

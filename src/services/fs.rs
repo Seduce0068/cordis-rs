@@ -352,7 +352,10 @@ impl FileSystem {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let seq = {
-            let mut guard = self.state.write().expect("fs state poisoned");
+            let mut guard = self
+                .state
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             match guard.write_seq.checked_add(1) {
                 Some(next) => {
                     guard.write_seq = next;
@@ -389,7 +392,10 @@ impl FileSystem {
         resolved: &std::path::Path,
         expected: Option<u64>,
     ) -> Result<(Option<u64>, u64)> {
-        let mut guard = self.state.write().expect("fs state poisoned");
+        let mut guard = self
+            .state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let current = guard.versions.get(resolved).copied();
         if let (Some(expected), Some(current)) = (expected, current)
             && expected != current
@@ -407,7 +413,10 @@ impl FileSystem {
     }
 
     fn restore_version(&self, resolved: &std::path::Path, previous: Option<u64>) {
-        let mut guard = self.state.write().expect("fs state poisoned");
+        let mut guard = self
+            .state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         match previous {
             Some(version) => {
                 guard.versions.insert(resolved.to_path_buf(), version);
@@ -470,7 +479,7 @@ impl FileSystem {
         let resolved = self.resolve(path).ok()?;
         self.state
             .read()
-            .expect("fs state poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .versions
             .get(&resolved)
             .copied()
@@ -530,6 +539,42 @@ mod tests {
         assert!(size_err.contains("maximum read size"), "{size_err}");
 
         assert_eq!(fs.read_text("ok.txt").unwrap(), "hello");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn poisoned_fs_state_recovers_without_panicking() {
+        let dir = temp_dir("poison");
+        let fs = FileSystem::scoped(&dir);
+        let state = Arc::clone(&fs.state);
+        let _ = std::thread::spawn(move || {
+            let _guard = state.write().unwrap();
+            panic!("intentional poison");
+        })
+        .join();
+        assert!(fs.state.is_poisoned());
+
+        let created = fs
+            .write_text("note.txt", "hello world")
+            .expect("write_text should recover from poisoned lock");
+        assert_eq!(created.operation, WriteOperation::Create);
+        assert_eq!(created.version, 1);
+        assert_eq!(fs.version("note.txt"), Some(1));
+
+        let edited = fs
+            .edit_text("note.txt", "world", "rust", false, Some(1))
+            .expect("edit_text should recover from poisoned lock");
+        assert_eq!(edited.version, 2);
+        assert_eq!(edited.replacements, 1);
+        assert_eq!(fs.read_text("note.txt").unwrap(), "hello rust");
+
+        let updated = fs
+            .write_text_checked("note.txt", "final", Some(2))
+            .expect("write_text_checked should recover from poisoned lock");
+        assert_eq!(updated.operation, WriteOperation::Update);
+        assert_eq!(updated.version, 3);
+        assert_eq!(fs.version("note.txt"), Some(3));
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

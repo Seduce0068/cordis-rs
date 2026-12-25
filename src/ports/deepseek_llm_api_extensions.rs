@@ -48,7 +48,10 @@ impl DeepSeekLlmApiExtensionRegistry {
         if field.is_empty() || field.trim() != field {
             return false;
         }
-        let mut providers = self.providers.lock().expect("extension registry poisoned");
+        let mut providers = self
+            .providers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if providers.contains_key(field) {
             return false;
         }
@@ -59,7 +62,7 @@ impl DeepSeekLlmApiExtensionRegistry {
     pub fn unregister(&self, field: &str) -> bool {
         self.providers
             .lock()
-            .expect("extension registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(field)
             .is_some()
     }
@@ -73,7 +76,10 @@ impl DeepSeekLlmApiExtensionRegistry {
             return PreparedExtensions::new();
         }
         let entries: Vec<(String, ExtensionProvider)> = {
-            let providers = self.providers.lock().expect("extension registry poisoned");
+            let providers = self
+                .providers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             providers
                 .iter()
                 .map(|(field, provider)| (field.clone(), provider.clone()))
@@ -141,12 +147,16 @@ impl PreparedExtensions {
     /// failures are joined into one message.
     pub fn accept(&self) -> std::result::Result<(), String> {
         let (lock, cvar) = self.accepted.as_ref();
-        let mut state = lock.lock().expect("extension acceptance poisoned");
+        let mut state = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         loop {
             match &*state {
                 AcceptState::Done(result) => return result.clone(),
                 AcceptState::Running => {
-                    state = cvar.wait(state).expect("extension acceptance poisoned");
+                    state = cvar
+                        .wait(state)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                 }
                 AcceptState::Pending => {
                     *state = AcceptState::Running;
@@ -187,7 +197,7 @@ impl PreparedExtensions {
         let callbacks = self
             .callbacks
             .lock()
-            .expect("extension acceptance poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         let mut failures = Vec::new();
         for callback in &callbacks {
@@ -203,7 +213,9 @@ impl PreparedExtensions {
                 failures.join("; ")
             )),
         };
-        *lock.lock().expect("extension acceptance poisoned") = AcceptState::Done(result.clone());
+        *lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = AcceptState::Done(result.clone());
         running_guard.settled = true;
         cvar.notify_all();
         result

@@ -197,7 +197,7 @@ impl Shell {
     pub fn set_default_cwd(&self, cwd: impl Into<PathBuf>) {
         self.state
             .write()
-            .expect("shell state poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .default_cwd = Some(cwd.into());
     }
 
@@ -212,7 +212,7 @@ impl Shell {
         let cwd = request.cwd.clone().or_else(|| {
             self.state
                 .read()
-                .expect("shell state poisoned")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .default_cwd
                 .clone()
         });

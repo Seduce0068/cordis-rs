@@ -239,7 +239,9 @@ pub struct Tools {
 impl Tools {
     fn register(&self, mut definition: ToolDefinition) -> Disposer {
         let state = self.state.clone();
-        let mut guard = state.lock().expect("tools poisoned");
+        let mut guard = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         definition.id = guard.next_id;
         guard.next_id = guard.next_id.saturating_add(1);
         let id = definition.id;
@@ -251,7 +253,7 @@ impl Tools {
             async move {
                 state
                     .lock()
-                    .expect("tools poisoned")
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .entries
                     .retain(|entry| entry.id != id);
                 Ok(())
@@ -262,7 +264,7 @@ impl Tools {
     pub fn names(&self) -> Vec<String> {
         self.state
             .lock()
-            .expect("tools poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entries
             .iter()
             .map(|entry| entry.name.clone())
@@ -272,7 +274,7 @@ impl Tools {
     pub fn description(&self, name: &str) -> Option<String> {
         self.state
             .lock()
-            .expect("tools poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entries
             .iter()
             .find(|entry| entry.name == name)
@@ -286,7 +288,10 @@ impl Tools {
         exec: ToolExecution,
     ) -> std::result::Result<TodoWriteResult, ToolFailure> {
         let handler = {
-            let guard = self.state.lock().expect("tools poisoned");
+            let guard = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             guard
                 .entries
                 .iter()
@@ -328,7 +333,10 @@ impl Tools {
         // R11-TX01). The mutex guard is dropped before the await while the
         // RAII guard ensures `todo_in_flight` resets on cancellation or panic.
         {
-            let mut state = self.state.lock().expect("tools poisoned");
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if state.todo_in_flight {
                 return Err(ToolFailure::Args(
                     "todo write already in flight".to_string(),
@@ -345,7 +353,10 @@ impl Tools {
         let in_flight_guard = TodoInFlightGuard { state: &self.state };
         let result = self.invoke(name, args, exec).await;
         if result.is_ok() {
-            let mut state = self.state.lock().expect("tools poisoned");
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.todo_version = state.todo_version.saturating_add(1);
         }
         drop(in_flight_guard);
@@ -354,7 +365,10 @@ impl Tools {
 
     /// Current optimistic todo version.
     pub fn todo_version(&self) -> u64 {
-        self.state.lock().expect("tools poisoned").todo_version
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .todo_version
     }
 
     /// Synchronous variant for hosts whose event loop cannot await (for
@@ -397,7 +411,7 @@ impl SessionProjections {
         let registered = self.registered.clone();
         registered
             .lock()
-            .expect("projections poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(key.to_string());
         let key = key.to_string();
         Disposer::new(move || {
@@ -405,7 +419,7 @@ impl SessionProjections {
             async move {
                 registered
                     .lock()
-                    .expect("projections poisoned")
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .retain(|current| current != &key);
                 Ok(())
             }
@@ -415,13 +429,16 @@ impl SessionProjections {
     pub fn is_registered(&self, key: &str) -> bool {
         self.registered
             .lock()
-            .expect("projections poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .any(|current| current == key)
     }
 
     pub fn append(&self, event: SessionEvent) {
-        let mut guard = self.todos.lock().expect("projection state poisoned");
+        let mut guard = self
+            .todos
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         match event {
             SessionEvent::TodoWrite { todos } => *guard = Some(todos),
             SessionEvent::TurnStart => *guard = None,
@@ -432,7 +449,7 @@ impl SessionProjections {
     pub fn todos_view(&self) -> Option<Vec<TodoItem>> {
         self.todos
             .lock()
-            .expect("projection state poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 }

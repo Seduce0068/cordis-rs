@@ -80,7 +80,9 @@ impl SystemPrompt {
     pub fn section(&self, section: PromptSection) -> std::result::Result<Disposer, PromptError> {
         let state = self.state.clone();
         let id = {
-            let mut guard = state.write().expect("system prompt poisoned");
+            let mut guard = state
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if guard.sections.contains_key(&section.name) {
                 return Err(PromptError::DuplicateSection(section.name.clone()));
             }
@@ -95,7 +97,9 @@ impl SystemPrompt {
             let state = state.clone();
             let name = section.name.clone();
             async move {
-                let mut guard = state.write().expect("system prompt poisoned");
+                let mut guard = state
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 // A delayed disposer must not remove a newer section with the
                 // same name (swarm review R20-ID04).
                 if guard.sections.get(&name).map(|(current, _)| *current) == Some(id) {
@@ -149,7 +153,10 @@ impl SystemPrompt {
         &self,
         context: &AssembleContext,
     ) -> std::result::Result<PromptAssembly, PromptError> {
-        let guard = self.state.read().expect("system prompt poisoned");
+        let guard = self
+            .state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut sections: Vec<&PromptSection> = guard
             .sections
             .values()

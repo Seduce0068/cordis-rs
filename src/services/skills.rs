@@ -59,7 +59,9 @@ impl SkillRegistry {
     /// Register a provider with a rank (higher rank wins for duplicate names).
     pub fn register_provider(&self, rank: i64, provider: SkillProvider) -> Disposer {
         let state = self.state.clone();
-        let mut guard = state.write().expect("skill registry poisoned");
+        let mut guard = state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let id = guard.next_id;
         guard.next_id += 1;
         guard.providers.push((id, rank, provider));
@@ -70,7 +72,7 @@ impl SkillRegistry {
             async move {
                 state
                     .write()
-                    .expect("skill registry poisoned")
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .providers
                     .retain(|(current, _, _)| *current != id);
                 Ok(())
@@ -84,7 +86,10 @@ impl SkillRegistry {
         // provider callback: a provider may re-enter register_provider and
         // deadlock if the read guard is held (swarm review R8-AP03).
         let providers = {
-            let guard = self.state.read().expect("skill registry poisoned");
+            let guard = self
+                .state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             guard.providers.clone()
         };
         let mut by_name: BTreeMap<String, (i64, u64, Skill)> = BTreeMap::new();

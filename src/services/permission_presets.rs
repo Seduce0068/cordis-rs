@@ -153,13 +153,16 @@ impl PermissionPresets {
     pub fn bind_approval(&self, approval: crate::services::approval::ApprovalService) {
         self.state
             .write()
-            .expect("permission presets poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .approval = Some(approval);
     }
 
     /// Switch to a preset, writing both knobs. Unknown presets are rejected.
     pub fn switch(&self, name: &str) -> std::result::Result<PermissionState, Error> {
-        let mut guard = self.state.write().expect("permission presets poisoned");
+        let mut guard = self
+            .state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let spec = guard
             .presets
             .get(name)
@@ -193,7 +196,7 @@ impl PermissionPresets {
     pub fn register(&self, name: impl Into<String>, spec: PresetSpec) {
         self.state
             .write()
-            .expect("permission presets poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .presets
             .insert(name.into(), spec);
     }
@@ -214,7 +217,7 @@ impl PermissionPresets {
         }
         self.state
             .write()
-            .expect("permission presets poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .presets
             .insert(name, spec);
         Ok(())
@@ -223,7 +226,7 @@ impl PermissionPresets {
     pub fn current(&self) -> PermissionState {
         self.state
             .read()
-            .expect("permission presets poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .state
             .clone()
     }
@@ -231,7 +234,7 @@ impl PermissionPresets {
     pub fn names(&self) -> Vec<String> {
         self.state
             .read()
-            .expect("permission presets poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .presets
             .keys()
             .cloned()

@@ -154,7 +154,9 @@ impl ApprovalService {
     /// affect waterfall order (swarm review R20-ID07).
     pub fn add_answerer(&self, name: impl Into<String>, answerer: Answerer) -> Disposer {
         let state = self.state.clone();
-        let mut guard = state.write().expect("approval state poisoned");
+        let mut guard = state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let id = guard.next_id;
         guard.next_id += 1;
         guard.answerers.push((id, name.into(), answerer));
@@ -165,7 +167,7 @@ impl ApprovalService {
             async move {
                 state
                     .write()
-                    .expect("approval state poisoned")
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .answerers
                     .retain(|(current, _, _)| *current != id);
                 Ok(())
@@ -175,11 +177,17 @@ impl ApprovalService {
 
     /// Set the approval policy (usually driven by permission presets).
     pub fn set_policy(&self, policy: ApprovalMode) {
-        self.state.write().expect("approval state poisoned").policy = policy;
+        self.state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .policy = policy;
     }
 
     pub fn policy(&self) -> ApprovalMode {
-        self.state.read().expect("approval state poisoned").policy
+        self.state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .policy
     }
 
     /// Ask the answerers to decide. Returns `Unavailable` when none answers,
@@ -194,7 +202,10 @@ impl ApprovalService {
         // needed under the read guard, then drop the guard before invoking any
         // callback: holding it would deadlock against those write-lock calls.
         let (policy, answerers, session) = {
-            let guard = self.state.read().expect("approval state poisoned");
+            let guard = self
+                .state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             (guard.policy, guard.answerers.clone(), guard.session.clone())
         };
 
@@ -255,14 +266,17 @@ impl ApprovalService {
 
     /// Attach a session for approval audit events (swarm review R9-ST03).
     pub fn with_session(self, session: crate::services::sessions::Session) -> Self {
-        self.state.write().expect("approval state poisoned").session = Some(session);
+        self.state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .session = Some(session);
         self
     }
 
     pub fn answerer_names(&self) -> Vec<String> {
         self.state
             .read()
-            .expect("approval state poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .answerers
             .iter()
             .map(|(_, name, _)| name.clone())

@@ -85,7 +85,7 @@ impl MemoryBackend {
     pub fn put(&self, key: impl Into<String>, value: serde_json::Value) {
         self.state
             .write()
-            .expect("storage backend poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .kv
             .insert(key.into(), value);
     }
@@ -93,7 +93,7 @@ impl MemoryBackend {
     pub fn get(&self, key: &str) -> Option<serde_json::Value> {
         self.state
             .read()
-            .expect("storage backend poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .kv
             .get(key)
             .cloned()
@@ -102,7 +102,7 @@ impl MemoryBackend {
     pub fn keys(&self) -> Vec<String> {
         self.state
             .read()
-            .expect("storage backend poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .kv
             .keys()
             .cloned()
@@ -132,7 +132,7 @@ impl StorageHub {
         // use try_register_backend for validation, swarm review R10-IV01).
         self.state
             .write()
-            .expect("storage hub poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .backends
             .insert(name.into(), backend);
     }
@@ -151,7 +151,10 @@ impl StorageHub {
                 reason: "name must not be empty".to_string(),
             });
         }
-        let mut guard = self.state.write().expect("storage hub poisoned");
+        let mut guard = self
+            .state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if guard.backends.contains_key(&name) {
             return Err(StorageError::InvalidBackend {
                 backend: name,
@@ -165,7 +168,7 @@ impl StorageHub {
     pub fn backend(&self, name: &str) -> Option<MemoryBackend> {
         self.state
             .read()
-            .expect("storage hub poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .backends
             .get(name)
             .cloned()
@@ -176,7 +179,7 @@ impl StorageHub {
         // use try_define_domain for validation, swarm review R10-IV01).
         self.state
             .write()
-            .expect("storage hub poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .domains
             .insert(spec.name.clone(), spec);
     }
@@ -196,7 +199,10 @@ impl StorageHub {
                 reason: "required_fields must not be empty".to_string(),
             });
         }
-        let mut guard = self.state.write().expect("storage hub poisoned");
+        let mut guard = self
+            .state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if guard.domains.contains_key(&spec.name) {
             return Err(StorageError::InvalidDomain {
                 domain: spec.name,
@@ -217,7 +223,7 @@ impl StorageHub {
         let spec = self
             .state
             .read()
-            .expect("storage hub poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .domains
             .get(domain)
             .cloned()
@@ -263,7 +269,7 @@ impl StorageHub {
         let _ = self
             .state
             .read()
-            .expect("storage hub poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .domains
             .get(domain)
             .cloned()

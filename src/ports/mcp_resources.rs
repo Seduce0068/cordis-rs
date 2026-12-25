@@ -92,7 +92,7 @@ impl McpResourceRegistry {
     ) -> bool {
         self.providers
             .write()
-            .expect("mcp resource registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry(scope)
             .or_default()
             .insert(
@@ -114,7 +114,7 @@ impl McpResourceRegistry {
         let mut guard = self
             .providers
             .write()
-            .expect("mcp resource registry poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let removed = guard
             .get_mut(scope)
             .and_then(|map| map.remove(server))
@@ -133,7 +133,7 @@ impl McpResourceRegistry {
         for map in self
             .providers
             .read()
-            .expect("mcp resource registry poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .values()
         {
             names.extend(map.keys().cloned());
@@ -154,7 +154,7 @@ impl McpResourceRegistry {
         let guard = self
             .providers
             .read()
-            .expect("mcp resource registry poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut entry: Option<ProviderEntry> = None;
         for candidate in scope.fallbacks() {
             if let Some(found) = guard.get(candidate).and_then(|map| map.get(server)) {

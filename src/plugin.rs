@@ -82,7 +82,10 @@ impl FiberInner {
     /// review R9-CY01). Both represent the same Lifecycle; callers must not
     /// update one without the other.
     fn set_both(&self, lifecycle: Lifecycle) {
-        *self.state.lock().expect("fiber state poisoned") = lifecycle;
+        *self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = lifecycle;
         self.ctx.set_lifecycle(lifecycle);
     }
 
@@ -100,7 +103,10 @@ impl FiberInner {
             .inject
             .iter()
             .all(|name| self.ctx.get_untyped(name).is_some());
-        let state = *self.state.lock().expect("fiber state poisoned");
+        let state = *self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
 
         if state == Lifecycle::Active && !resolved {
             self.retiring
@@ -130,7 +136,10 @@ impl FiberInner {
                 Err(error) => {
                     // Clean up any effects the failed apply already registered.
                     let _ = self.ctx.dispose_effects().await;
-                    *self.state.lock().expect("fiber state poisoned") = Lifecycle::Failed;
+                    *self
+                        .state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Lifecycle::Failed;
                     // Keep the context lifecycle Unloaded: require()/effect()
                     // guards only treat Unloading/Unloaded as closed.
                     self.ctx.set_lifecycle(Lifecycle::Unloaded);
@@ -213,7 +222,11 @@ impl Fiber {
     }
 
     pub fn state(&self) -> Lifecycle {
-        *self.0.state.lock().expect("fiber state poisoned")
+        *self
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub fn context(&self) -> &Context {
@@ -237,5 +250,37 @@ impl Fiber {
         self.0.ctx.dispose_effects().await?;
         self.0.set_both(Lifecycle::Unloaded);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn poisoned_fiber_state_recovers_without_panicking() {
+        let ctx = Context::root("test");
+        let plugin = FunctionPlugin::new("poison-test", |_ctx| async { Ok(()) });
+        let fiber = Fiber::mount(&ctx, Box::new(plugin)).await.unwrap();
+        assert_eq!(fiber.state(), Lifecycle::Active);
+
+        let inner = Arc::clone(&fiber.0);
+        let _ = std::thread::spawn(move || {
+            let _guard = inner.state.lock().unwrap();
+            panic!("intentional poison");
+        })
+        .join();
+        assert!(fiber.0.state.is_poisoned());
+
+        assert_eq!(fiber.state(), Lifecycle::Active);
+        fiber
+            .refresh()
+            .await
+            .expect("refresh should recover from poisoned lock");
+        fiber
+            .unload()
+            .await
+            .expect("unload should recover from poisoned lock");
+        assert_eq!(fiber.state(), Lifecycle::Unloaded);
     }
 }

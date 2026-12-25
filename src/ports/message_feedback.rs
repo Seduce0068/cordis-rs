@@ -103,7 +103,7 @@ impl MessageFeedback {
     pub fn register_session(&self, session: Session) {
         self.state
             .write()
-            .expect("feedback state poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .sessions
             .insert(session.id().to_string(), session);
     }
@@ -130,7 +130,10 @@ impl MessageFeedback {
         // append notifies observers which may re-enter this service (swarm
         // review R11-LC02).
         let session = {
-            let sessions = self.state.read().expect("feedback state poisoned");
+            let sessions = self
+                .state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             sessions
                 .sessions
                 .get(session_id)
@@ -181,7 +184,10 @@ impl MessageFeedback {
 
     pub fn put_events(&self, session_id: &str) -> Vec<crate::core_services::LoggedSessionEvent> {
         let session = {
-            let sessions = self.state.read().expect("feedback state poisoned");
+            let sessions = self
+                .state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             sessions.sessions.get(session_id).cloned()
         };
         session

@@ -150,7 +150,7 @@ impl FakeCollector {
     pub fn batches(&self) -> Vec<Vec<EventRecord>> {
         self.batches
             .read()
-            .expect("fake collector poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 }
@@ -159,7 +159,7 @@ impl OTelExporter for FakeCollector {
     fn export(&self, records: &[EventRecord]) -> Result<(), TelemetryError> {
         self.batches
             .write()
-            .expect("fake collector poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(records.to_vec());
         Ok(())
     }

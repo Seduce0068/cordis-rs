@@ -139,7 +139,10 @@ impl EventLogReporter {
             return Err(TelemetryError::InvalidName);
         }
         let name: String = name;
-        let mut guard = self.state.write().expect("telemetry state poisoned");
+        let mut guard = self
+            .state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.next_seq = guard.next_seq.saturating_add(1);
         let seq = guard.next_seq;
         let recorded_at_ms = std::time::SystemTime::now()
@@ -178,7 +181,7 @@ impl EventLogReporter {
     pub fn events(&self) -> Vec<EventRecord> {
         self.state
             .read()
-            .expect("telemetry state poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .events
             .iter()
             .map(|(record, _)| record.clone())
@@ -191,7 +194,7 @@ impl EventLogReporter {
     pub fn events_with_timestamps(&self) -> Vec<(EventRecord, u64)> {
         self.state
             .read()
-            .expect("telemetry state poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .events
             .iter()
             .cloned()
@@ -201,7 +204,7 @@ impl EventLogReporter {
     pub fn count(&self, name: &str) -> u64 {
         self.state
             .read()
-            .expect("telemetry state poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .counters
             .get(name)
             .copied()
@@ -213,7 +216,7 @@ impl EventLogReporter {
     pub fn dropped(&self) -> u64 {
         self.state
             .read()
-            .expect("telemetry state poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .dropped_events
     }
 }
@@ -244,7 +247,9 @@ impl OTel {
     ) -> (EventLogReporter, Disposer) {
         let reporter = EventLogReporter::new(name, options);
         let state = self.state.clone();
-        let mut guard = state.write().expect("otel state poisoned");
+        let mut guard = state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let id = guard.next_id;
         guard.next_id += 1;
         guard.channels.push((id, reporter.clone()));
@@ -255,7 +260,7 @@ impl OTel {
             async move {
                 state
                     .write()
-                    .expect("otel state poisoned")
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .channels
                     .retain(|(current, _)| *current != id);
                 Ok(())
@@ -270,7 +275,7 @@ impl OTel {
     pub fn channel_names(&self) -> Vec<String> {
         self.state
             .read()
-            .expect("otel state poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .channels
             .iter()
             .map(|(_, reporter)| reporter.name().to_string())

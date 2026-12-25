@@ -67,7 +67,7 @@ impl FsObservationPolicy {
     pub fn observe(&self, owner: &str, path: &str, observation: Observation) {
         self.entries
             .lock()
-            .expect("observation policy poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry(owner.to_string())
             .or_default()
             .insert(path.to_string(), observation);
@@ -76,7 +76,7 @@ impl FsObservationPolicy {
     fn get(&self, owner: &str, path: &str) -> Option<Observation> {
         self.entries
             .lock()
-            .expect("observation policy poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(owner)
             .and_then(|map| map.get(path))
             .cloned()
@@ -108,7 +108,7 @@ impl FsObservationPolicy {
     pub fn clear(&self) {
         self.entries
             .lock()
-            .expect("observation policy poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
     }
 }

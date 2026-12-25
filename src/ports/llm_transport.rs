@@ -206,7 +206,7 @@ impl FakeTransport {
     pub fn push_response(&self, response: HttpResponse) {
         self.responses
             .write()
-            .expect("fake transport poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(response);
     }
 
@@ -214,7 +214,7 @@ impl FakeTransport {
     pub fn requests(&self) -> Vec<HttpRequest> {
         self.requests
             .read()
-            .expect("fake transport poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 }
@@ -224,12 +224,15 @@ impl LlmTransport for FakeTransport {
         {
             self.requests
                 .write()
-                .expect("fake transport poisoned")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .push(request.clone());
         }
         // Drop the requests lock before taking responses (swarm review
         // R11-RS02): holding both invites lock-order contention.
-        let mut responses = self.responses.write().expect("fake transport poisoned");
+        let mut responses = self
+            .responses
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if responses.is_empty() {
             Err("fake transport: no queued response".to_string())
         } else {
