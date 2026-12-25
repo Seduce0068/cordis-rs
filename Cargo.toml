@@ -17,7 +17,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 url = "2"
-tokio = { version = "1.54", features = ["sync", "rt", "time", "process", "io-util"] }
+tokio = { version = "1.55", features = ["sync", "rt", "time", "process", "io-util"] }
 
 [target.'cfg(unix)'.dependencies]
 # O_NOFOLLOW for symlink-safe session-log opens (already in the dependency
@@ -30,7 +30,7 @@ libc = "0.2"
 # Keep this in sync with the library feature list above. Both entries share the
 # same caret range so the single Cargo.lock resolves one tokio version (no skew),
 # while cargo update can still move to the latest compatible release.
-tokio = { version = "1.54", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1.55", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
 
 [profile.dev]
 # debuginfo は line tables のみに抑制し、バックトレースは保持する。
