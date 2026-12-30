@@ -200,10 +200,10 @@ deprecated alias の `since` にタグ番号を入れると rustdoc が誤った
 
 ## ライセンス
 
-`AGPL-3.0-or-later`（[LICENSE](LICENSE) を参照）。上流 Cordis（MIT、
-Copyright (c) 2026 DeepSeek）の API 契約を Rust に移植しているため、
+`MIT OR Apache-2.0`（[LICENSE-MIT](LICENSE-MIT) / [LICENSE-APACHE](LICENSE-APACHE) を参照）。
+上流 Cordis（MIT、Copyright (c) 2026 DeepSeek）の API 契約を Rust に移植しているため、
 上流の著作権表示と許諾通知は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
-に保持しています。MIT 互換のコードを AGPL で再配布する形です。
+に保持しています。MIT と Apache-2.0 のいずれかを選択して利用できます。
 
 ## 関連
 

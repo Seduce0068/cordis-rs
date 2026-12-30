@@ -3,7 +3,7 @@
 ## プロジェクト概要
 
 DSH（DeepSeek Harness）を GPUI/Rust で再実装するための Cordis 互換プラグインランタイム PoC
-（Rust Edition 2024、MSRV `1.85`、`AGPL-3.0-or-later`）。
+（Rust Edition 2024、MSRV `1.85`、`MIT OR Apache-2.0`）。
 
 - コアランタイム・サービス・再利用 port は `src/`、統合テストは `tests/`、サンプルは `examples/` に配置する。
 - 設計判断と進捗は `docs/ADR-*.md` と `docs/PROGRESS.md`、タスクは `todo.md` を正とする。
