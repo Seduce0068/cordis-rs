@@ -9,7 +9,10 @@ cd "$(dirname "$0")/.."
 # and any future Rust source cannot bypass the gate (swarm review R4-CI03).
 # The pattern also covers `unsafe extern` forms.
 rust_files=$(find . -path './target' -prune -o -name '*.rs' -print)
-hits=$(printf '%s\n' "$rust_files" | xargs -r grep -HnE '(^|[[:space:]])(pub[[:space:]]+)?(async[[:space:]]+)?unsafe[[:space:]]+(extern[[:space:]]+("[^"]*"[[:space:]])?(fn|block)|fn|impl|trait|block)|(^|[[:space:]])unsafe[[:space:]]*\{' || true)
+hits=""
+if [ -n "$rust_files" ]; then
+	hits=$(printf '%s\n' "$rust_files" | grep -HnE '(^|[[:space:]])(pub[[:space:]]+)?(async[[:space:]]+)?unsafe[[:space:]]+(extern[[:space:]]+("[^"]*"[[:space:]])?(fn|block)|fn|impl|trait|block)|(^|[[:space:]])unsafe[[:space:]]*\{' || true)
+fi
 if [ -n "$hits" ]; then
   echo "unsafe Rust usage is forbidden (AGENTS.md §15):" >&2
   echo "$hits" >&2
