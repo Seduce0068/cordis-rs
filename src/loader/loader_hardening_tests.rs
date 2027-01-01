@@ -57,7 +57,10 @@ fn parse_composition_rejects_tab_indentation() {
     let yaml = "entries:\n\t- id: foo\n";
     let err = super::parser::parse_composition(yaml, &super::VarTable::new()).unwrap_err();
     let msg = err.to_string().to_lowercase();
-    assert!(msg.contains("tab") || msg.contains("indent"), "unexpected error: {msg}");
+    assert!(
+        msg.contains("tab") || msg.contains("indent"),
+        "unexpected error: {msg}"
+    );
 }
 
 #[test]
@@ -65,7 +68,13 @@ fn parse_composition_rejects_unresolved_reference() {
     let yaml = "entries:\n  - id: $missing\n";
     let err = super::parser::parse_composition(yaml, &super::VarTable::new()).unwrap_err();
     let msg = err.to_string().to_lowercase();
-    assert!(msg.contains("unresolved") || msg.contains("missing") || msg.contains("reference") || msg.contains("$missing"), "unexpected error: {msg}");
+    assert!(
+        msg.contains("unresolved")
+            || msg.contains("missing")
+            || msg.contains("reference")
+            || msg.contains("$missing"),
+        "unexpected error: {msg}"
+    );
 }
 
 #[test]
@@ -101,5 +110,11 @@ fn parse_composition_rejects_deep_nesting() {
     yaml.push('\n');
     let err = super::parser::parse_composition(&yaml, &super::VarTable::new()).unwrap_err();
     let msg = err.to_string().to_lowercase();
-    assert!(msg.contains("deep") || msg.contains("nest") || msg.contains("limit") || msg.contains("recursion"), "unexpected error: {msg}");
+    assert!(
+        msg.contains("deep")
+            || msg.contains("nest")
+            || msg.contains("limit")
+            || msg.contains("recursion"),
+        "unexpected error: {msg}"
+    );
 }
