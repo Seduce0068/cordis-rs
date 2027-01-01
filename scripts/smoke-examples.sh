@@ -5,7 +5,10 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-mapfile -t examples < <(find examples -maxdepth 1 -name '*.rs' -exec basename {} .rs \; | sort)
+examples=()
+while IFS= read -r example; do
+	examples+=("$example")
+done < <(find examples -maxdepth 1 -name '*.rs' -exec basename {} .rs \; | sort)
 
 # A zero-target run is not a passing smoke gate: it means examples/ was
 # deleted or find failed, and the gate would silently pass (R4-DP09).
